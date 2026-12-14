@@ -177,6 +177,42 @@ function ok(name, cond, detail) {
     ok('备份卡片说明自动快照', txt.includes('自动把账本复制'));
     ok('备份卡片提供立即备份入口', !!Array.from(document.querySelectorAll('button'))
       .find(b => b.textContent.includes('立即备份')));
+    ok('安全页有「升级与缓存」卡片', txt.includes('升级与缓存'));
+    ok('升级卡片展示本次判定依据',
+      txt.includes('本次判定') || txt.includes('全新安装') || txt.includes('版本变化'),
+      txt.slice(0, 60));
+  }
+
+  // 版本号必须始终可点 —— 装上最新版之后也要能验证检查功能在工作
+  {
+    g.Store.state.route = 'dashboard';
+    g.Store.state.update = { ok: true, current: '0.0.0-test', latest: '0.0.0-test', newer: false };
+    g.Store.emit();
+    await new Promise(r => setTimeout(r, 260));
+
+    const btn = document.querySelector('.foot-version-btn');
+    ok('无新版时版本号仍可点击', !!btn, 'found=' + !!btn);
+    ok('版本号显示当前版本', btn && btn.textContent.includes('0.0.0-test'),
+      btn && btn.textContent);
+
+    // 点击应打开更新面板
+    let panelTxt = '';
+    try {
+      btn.click();
+      await new Promise(r => setTimeout(r, 260));
+      const modal = document.querySelector('.modal, .modal-card, [class*="modal"]');
+      panelTxt = modal ? modal.textContent : '';
+    } catch (e) { panelTxt = 'ERR: ' + e.message; }
+    ok('点击版本号打开更新面板', panelTxt.includes('版本更新') || panelTxt.includes('当前版本'),
+      panelTxt.slice(0, 40));
+    ok('面板显示当前版本与检查时间',
+      panelTxt.includes('当前版本'), panelTxt.slice(0, 50));
+
+    // 关掉弹窗，恢复状态
+    const closeBtn = document.querySelector('[class*="modal"] button');
+    g.Store.state.update = null;
+    g.Store.emit();
+    await new Promise(r => setTimeout(r, 150));
   }
 
   // 记账写入

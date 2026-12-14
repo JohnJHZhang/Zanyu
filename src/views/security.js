@@ -88,6 +88,9 @@
     /* 本机备份 */
     wrap.appendChild(backupCard());
 
+    /* 升级与缓存 */
+    wrap.appendChild(upgradeCard());
+
     /* 危险操作 */
     wrap.appendChild(h('div.card', { style: { borderColor: '#f6dde2' } },
       h('div.card-head', { style: { borderBottomColor: '#fae9ec' } },
@@ -115,6 +118,135 @@
         }, value)
       );
     }
+  }
+
+  /* ============ 升级与缓存 ============ */
+
+  /** 把启动维护的 reason 翻成人话 */
+  const REASON_TEXT = {
+    'version-changed': '检测到版本变化，已清理上一版本遗留的缓存',
+    'no-stamp-with-leftover-cache': '检测到旧版本遗留缓存（升级自较早版本），已清理',
+    'same-version': '版本未变化，保留现有缓存',
+    'fresh-install': '全新安装，无缓存需要清理'
+  };
+
+  /**
+   * 升级与缓存卡片。
+   *
+   * 这一块存在的理由是「可验证」：清缓存发生在启动瞬间，
+   * 用户看不到任何过程，很容易以为功能没做。这里把最近一次启动的
+   * 判定依据、清理了哪些目录、释放了多少空间如实列出来。
+   */
+  function upgradeCard() {
+    const infoBox = h('div', h('div.tiny.muted', '正在读取…'));
+    const listBox = h('div');
+
+    (async () => {
+      let r = null;
+      try { r = await VaultAPI.bootReport(); } catch { r = null; }
+      UI.clear(infoBox);
+      UI.clear(listBox);
+
+      if (!r) {
+        infoBox.appendChild(h('div.tiny.muted', '暂无启动记录'));
+        return;
+      }
+
+      const rows = [
+        ['当前版本', r.to || '—'],
+        ['上次运行版本', r.from || '（无记录，升级自较早版本）'],
+        ['本次判定', REASON_TEXT[r.reason] || (r.changed ? '版本已变更' : '版本未变化')]
+      ];
+
+      const grid = h('div', {
+        style: { display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '12px', marginBottom: '14px' }
+      });
+      rows.forEach(([k, v]) => grid.appendChild(
+        h('div',
+          h('div', { style: { fontSize: '10px', color: 'var(--ink-4)', marginBottom: '3px' } }, k),
+          h('div', { style: { fontSize: '11.5px', fontWeight: '600', lineHeight: '1.5', wordBreak: 'break-all' } }, v)
+        )
+      ));
+      infoBox.appendChild(grid);
+
+      // 缓存清理结果
+      if (r.cache && r.cache.removed > 0) {
+        listBox.appendChild(h('div', {
+          style: {
+            padding: '9px 11px', background: '#f0f9f2', border: '1px solid #d6ecdc',
+            borderRadius: '8px', fontSize: '11px', color: '#1e6f42', marginBottom: '10px'
+          }
+        }, `本次启动清理了 ${r.cache.removed} 项渲染缓存，释放 ${fmtBytes(r.cache.bytes)}`));
+      } else if (r.reason === 'same-version' || r.reason === 'fresh-install') {
+        listBox.appendChild(h('div', {
+          style: {
+            padding: '9px 11px', background: 'var(--surface-2)', border: '1px solid var(--line)',
+            borderRadius: '8px', fontSize: '11px', color: 'var(--ink-3)', marginBottom: '10px'
+          }
+        }, '本次启动无需清理缓存。升级到新版本后会自动清理一次，避免旧界面残留。'));
+      }
+
+      // 账本恢复情况
+      if (r.health && r.health.restored && r.health.restored.length) {
+        listBox.appendChild(h('div', {
+          style: {
+            padding: '9px 11px', background: '#fff8ec', border: '1px solid #f2e0bd',
+            borderRadius: '8px', fontSize: '11px', color: '#8a5a12'
+          }
+        }, '启动时发现账本损坏，已从备份恢复：'
+           + r.health.restored.map(x => `${x.file}（来自 ${x.from}）`).join('、')));
+      }
+    })();
+
+    const checkBtn = h('button.btn.btn-ghost.btn-sm', {
+      onclick: () => {
+        if (typeof Shell !== 'undefined' && Shell.openUpdatePanel) Shell.openUpdatePanel();
+      }
+    }, '检查更新');
+
+    const purgeBtn = h('button.btn.btn-ghost.btn-sm', {
+      onclick: async (e) => {
+        const yes = await UI.confirmBox({
+          title: '立即清理渲染缓存？',
+          message: '将删除界面缓存目录，下次启动会重新生成。',
+          detail: '账本数据与 backups 目录不受影响。',
+          okText: '确认清理'
+        });
+        if (!yes) return;
+        const b = e.currentTarget;
+        b.disabled = true;
+        try {
+          const res = await VaultAPI.purgeCache();
+          UI.toast(`已清理 ${res.removed} 项（${fmtBytes(res.bytes)}）`, 'ok', 3200);
+          UI.clear(listBox);
+          listBox.appendChild(h('div', {
+            style: {
+              padding: '9px 11px', background: '#f0f9f2', border: '1px solid #d6ecdc',
+              borderRadius: '8px', fontSize: '11px', color: '#1e6f42'
+            }
+          }, `刚刚手动清理了 ${res.removed} 项缓存，释放 ${fmtBytes(res.bytes)}`));
+        } catch (err) {
+          UI.toast('清理失败：' + err.message, 'err', 3600);
+        } finally {
+          b.disabled = false;
+        }
+      }
+    }, '立即清理缓存');
+
+    return h('div.card',
+      h('div.card-head',
+        h('h3', '升级与缓存'),
+        h('div.actions', h('span.tiny.muted', '版本检测与缓存治理'))
+      ),
+      h('div', { style: { padding: '18px' } },
+        h('div.hint-box', { style: { marginTop: 0, marginBottom: '14px' } },
+          '每次启动都会比对版本：版本变化时清理上一版本遗留的渲染缓存，'
+          + '避免界面显示旧内容或白屏。账本不会被这次清理波及。'),
+        infoBox,
+        listBox,
+        h('div', { style: { display: 'flex', gap: '9px', flexWrap: 'wrap' } }, checkBtn, purgeBtn)
+      )
+    );
   }
 
   /* ============ 本机备份 ============ */

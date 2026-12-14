@@ -80,8 +80,13 @@
   /**
    * 版本号行。
    *
-   * 有新版时「版本 3.2.0」后面挂一个可点击的「可更新」小徽标，
-   * 点击打开更新面板。没有新版就只是纯文字，不占额外空间。
+   * 版本号本身**永远可点**——这是关键。
+   *
+   * 早前的实现只在"发现新版"时给出可点击的徽标，其余时候版本号是一段死文本。
+   * 由此产生一个死循环：装上最新版之后徽标不再出现，用户点版本号没有任何反应，
+   * 于是无从验证这个功能到底存不存在，只能认为它坏了。
+   * 现在任何时候点版本号都会打开面板，里面写着当前版本、最新版本和上次检查的时间；
+   * 有新版本时额外挂一枚「可更新」徽标，让该注意的时候能注意到。
    */
   function versionRow(st) {
     const up = st.update;
@@ -89,18 +94,24 @@
 
     const label = h('span.foot-version-text', '版本 ' + st.appInfo.version);
 
+    const btn = h('button.foot-version-btn', {
+      title: hasNew
+        ? `发现新版本 ${up.latest}，点击查看`
+        : '点击检查版本更新',
+      onclick: () => openUpdatePanel()
+    }, label, hasNew ? h('span.update-dot') : null);
+
     if (!hasNew) {
-      return h('div.foot-version-line', label);
+      return h('div.foot-version-line', btn);
     }
 
     return h('div.foot-version-line',
-      label,
+      btn,
       h('button.update-badge', {
         title: `发现新版本 ${up.latest}，点击查看`,
         onclick: () => openUpdatePanel()
       },
-        h('span.update-dot'),
-        h('span', '可更新')
+        h('span.update-badge-text', '可更新')
       )
     );
   }
@@ -136,67 +147,139 @@
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
   }
 
+  /** GitHub 发布页（无法联网时也能手动去看） */
+  const RELEASES_URL = 'https://github.com/JohnJHZhang/Zanyu/releases';
+
   function openUpdatePanel() {
-    const up = Store.state.update;
+    // 打开即检查一次：面板里要显示鲜活的信息，也让用户点一下就能验证功能在跑
+    Store.checkUpdate(false);
 
-    const done = () => { if (m) m.close(); };
+    const body = h('div');
+    const renderBody = () => {
+      UI.clear(body);
+      body.appendChild(buildUpdateBody(Store.state.update));
+    };
+    renderBody();
 
+    // 检查完成后自动刷新面板内容（不重建整个弹窗，避免闪一下）
+    const unsub = Store.subscribe(() => { try { renderBody(); } catch { /* 忽略 */ } });
+
+    const state = Store.state.update;
     const m = UI.openModal({
       title: '版本更新',
-      width: '520px',
-      body: buildUpdateBody(up),
+      width: '540px',
+      body,
       footer: [
-        h('button.btn', { onclick: () => checkUpdateNow(done) }, '重新检查'),
-        (up && up.ok && up.newer)
+        h('button.btn', {
+          onclick: async (e) => {
+            const b = e.currentTarget;
+            b.disabled = true; b.textContent = '检查中…';
+            try { await Store.checkUpdate(true); } catch { /* 忽略 */ }
+            b.disabled = false; b.textContent = '重新检查';
+            renderBody();
+          }
+        }, '重新检查'),
+        h('button.btn', {
+          onclick: () => VaultAPI.openExternal(RELEASES_URL)
+        }, '打开发布页'),
+        (state && state.ok && state.newer)
           ? h('button.btn.btn-primary', {
               onclick: () => {
                 if (VaultAPI.openDownload) VaultAPI.openDownload();
                 else UI.toast('已在浏览器中打开下载页', 'info');
               }
             }, '前往下载')
-          : h('button.btn.btn-primary', { onclick: done }, '知道了')
+          : h('button.btn.btn-primary', { onclick: () => m.close() }, '知道了')
       ]
     });
+
+    // 弹窗关闭后取消订阅，否则会一直持有已销毁的节点
+    if (typeof unsub === 'function') {
+      const originalClose = m.close;
+      m.close = function () {
+        try { unsub(); } catch { /* 忽略 */ }
+        return originalClose.apply(m, arguments);
+      };
+    }
 
     return m;
   }
 
-  function buildUpdateBody(up) {
+  /** 面板顶部的固定信息：当前版本、GitHub 最新、上次检查、运行环境 */
+  function versionFacts(up) {
     const st = Store.state;
+    const rows = [
+      infoPair('当前版本', st.appInfo.version)
+    ];
+
+    if (up && up.ok && up.latest) {
+      rows.push(infoPair('GitHub 最新', up.latest + (up.newer ? ' · 有新版' : ' · 已最新')));
+    }
+    if (up && up.checkedAt) {
+      rows.push(infoPair('上次检查', fmtTime(up.checkedAt)));
+    }
+
+    const env = [st.appInfo.platform, st.appInfo.arch].filter(Boolean).join(' / ');
+    if (env) rows.push(infoPair('运行环境', env));
+
+    return h('div.update-facts', rows);
+  }
+
+  function infoPair(k, v) {
+    return h('div.update-fact',
+      h('span.update-fact-k', k),
+      h('span.update-fact-v', String(v))
+    );
+  }
+
+  function fmtTime(ms) {
+    if (!ms) return '—';
+    const d = new Date(ms);
+    if (isNaN(d.getTime())) return '—';
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} `
+         + `${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function buildUpdateBody(up) {
+    const facts = versionFacts(up);
 
     if (!up) {
-      return h('div', { style: { fontSize: '12.5px', color: 'var(--ink-3)' } },
-        '正在检查最新版本…');
+      return h('div',
+        facts,
+        h('div.update-state',
+          h('span.update-spin'),
+          h('span', '正在检查 GitHub 上的最新版本…'))
+      );
     }
 
     if (!up.ok) {
       return h('div',
-        h('div', { style: { fontSize: '12.5px', color: 'var(--ink-2)' } },
-          '暂时无法连接 GitHub 查询更新。'),
-        h('div', { style: { fontSize: '11.5px', color: 'var(--ink-4)', marginTop: '6px' } },
-          '离线或网络受限时属于正常情况，不影响记账与本地数据。'),
-        up.reason
-          ? h('div', { style: { fontSize: '11px', color: 'var(--ink-4)', marginTop: '4px' } },
-              '原因：' + up.reason)
-          : null
+        facts,
+        h('div.update-state',
+          h('div.update-state-title', '暂时无法连接 GitHub 查询更新'),
+          h('div.update-state-sub',
+            '离线、网络受限或接口限流时属于正常情况，不影响记账与本地数据。'),
+          up.reason ? h('div.update-state-reason', '原因：' + up.reason) : null
+        )
       );
     }
 
     if (!up.newer) {
       return h('div',
-        h('div', { style: { fontSize: '13px', fontWeight: '600' } }, '已是最新版本'),
-        h('div', { style: { fontSize: '11.5px', color: 'var(--ink-3)', marginTop: '6px' } },
-          `当前 ${up.current} 就是 GitHub 上的最新发布。`),
-        up.publishedAt
-          ? h('div', { style: { fontSize: '11px', color: 'var(--ink-4)', marginTop: '4px' } },
-              '最新版本发布于 ' + fmtDate(up.publishedAt))
-          : null
+        facts,
+        h('div.update-state.update-ok',
+          h('div.update-state-title', '已是最新版本'),
+          h('div.update-state-sub', `当前 ${up.current} 就是 GitHub 上的最新发布。`),
+          up.publishedAt ? h('div.update-state-reason', '发布于 ' + fmtDate(up.publishedAt)) : null
+        )
       );
     }
 
     const lines = releaseSummary(up.notes, 16);
 
     return h('div',
+      facts,
       h('div.update-head',
         h('div',
           h('div.update-version-row',
@@ -214,7 +297,7 @@
           : h('div.update-note-line', '本次更新暂无详细说明。')
       ),
       h('div.update-tip',
-        '更新会覆盖安装程序，账本数据保存在本机数据目录，不会被覆盖或清空。')
+        '更新是覆盖安装。账本保存在本机数据目录，升级时会自动备份，不会被覆盖或清空。')
     );
   }
 
