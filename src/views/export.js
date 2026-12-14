@@ -340,7 +340,7 @@
         e.note || ''
       ]);
     }
-    doExport(`VaultLedger-流水-${UI.todayStr()}.csv`, rows);
+    doExport(`攒余-流水-${UI.todayStr()}.csv`, rows);
   }
 
   function exportStocks() {
@@ -367,7 +367,7 @@
         (s.returnRate * 100).toFixed(2) + '%'
       ]);
     }
-    doExport(`VaultLedger-持仓-${UI.todayStr()}.csv`, rows);
+    doExport(`攒余-持仓-${UI.todayStr()}.csv`, rows);
   }
 
   function exportDebts() {
@@ -391,7 +391,7 @@
         s.totalInterest.toFixed(2)
       ]);
     }
-    doExport(`VaultLedger-债务-${UI.todayStr()}.csv`, rows);
+    doExport(`攒余-债务-${UI.todayStr()}.csv`, rows);
   }
 
   /* ==================== JSON 备份 ==================== */
@@ -421,13 +421,13 @@
               const info = await VaultAPI.vaultPath();
               const recs = Store.vaultInfo().records;
               const payload = JSON.stringify({
-                app: 'VaultLedger',
+                app: 'Zanyu',
                 version: st.appInfo.version,
                 exportedAt: new Date().toISOString(),
                 account: st.session.meta.name,
                 records: recs
               }, null, 2);
-              const name = `VaultLedger-备份-${UI.todayStr()}.json`;
+              const name = `攒余-备份-${UI.todayStr()}.json`;
               const res = await VaultAPI.saveText({ defaultName: name, content: payload, kind: 'json' });
               if (res && res.ok) UI.toast('备份已保存', 'ok');
               else if (res && !res.canceled) UI.toast('导出失败：' + res.error, 'err');

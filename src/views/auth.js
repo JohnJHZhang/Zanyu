@@ -37,9 +37,9 @@
       UI.clear(wrap);
 
       const brand = h('div.auth-brand',
-        h('div.logo-mark', 'V'),
+        h('div.logo-mark', '攒'),
         h('div',
-          h('h1', 'VaultLedger'),
+          h('h1', '攒余', h('span.brand-en', 'Zanyu')),
           h('p', '本地加密记账 · 投资资产管理')
         )
       );

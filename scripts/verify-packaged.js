@@ -32,6 +32,12 @@ Object.defineProperty(window, 'crypto', {
 window.btoa = s => Buffer.from(s, 'binary').toString('base64');
 window.atob = s => Buffer.from(s, 'base64').toString('binary');
 
+// 版本号从打包产物自己的 package.json 读，避免测试里硬编码后自证
+let PKG_VERSION = '0.0.0';
+try {
+  PKG_VERSION = JSON.parse(fs.readFileSync(path.join(APP, 'package.json'), 'utf8')).version || '0.0.0';
+} catch { /* asar 里没有 package.json 时退回默认值 */ }
+
 const disk = { accounts: { accounts: [] }, vault: { records: [] } };
 window.VaultAPI = {
   loadIndex: async () => JSON.parse(JSON.stringify(disk.accounts)),
@@ -44,7 +50,7 @@ window.VaultAPI = {
   pickCsv: async () => ({ ok: false, canceled: true }),
   saveText: async () => ({ ok: true }), openExternal: async () => ({ ok: true }),
   showItemInFolder: async () => ({}), readClipboard: async () => '',
-  appInfo: async () => ({ version: '2.0.0', platform: 'darwin' })
+  appInfo: async () => ({ version: PKG_VERSION, platform: 'darwin' })
 };
 
 // 按 index.html 里声明的顺序加载（验证打包版脚本清单完整）
@@ -78,7 +84,7 @@ ok('脚本文件全部存在', missing.length === 0, missing.length ? '缺失: '
 
   ok('进入主界面', !!document.querySelector('.sidebar'));
   ok('作者信息完整', document.body.textContent.includes('JohnJHZhang'));
-  ok('版本号正确', document.body.textContent.includes('2.0.0'));
+  ok('版本号正确', PKG_VERSION !== '0.0.0' && document.body.textContent.includes(PKG_VERSION), '期望 ' + PKG_VERSION);
 
   const routes = ['dashboard','entry','ledger','reports','budget','debt','stocks','insurance','export','security'];
   let rendered = 0;

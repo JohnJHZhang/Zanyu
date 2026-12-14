@@ -1,7 +1,7 @@
 {
-  "name": "vaultledger",
-  "version": "2.0.2",
-  "description": "VaultLedger · 本地加密记账与投资资产管理（macOS / Windows）",
+  "name": "zanyu",
+  "version": "3.0.0",
+  "description": "攒余 · Zanyu — 本地加密记账与投资资产管理（macOS / Windows）",
   "author": "©JohnJHZhang",
   "license": "MIT",
   "private": true,
@@ -15,8 +15,8 @@
     "dist:all": "electron-builder --mac --win"
   },
   "build": {
-    "appId": "com.johnjhzhang.vaultledger",
-    "productName": "VaultLedger",
+    "appId": "com.johnjhzhang.zanyu",
+    "productName": "Zanyu",
     "copyright": "©JohnJHZhang",
     "asar": true,
     "directories": {
@@ -60,7 +60,7 @@
       ]
     },
     "dmg": {
-      "title": "VaultLedger ${version}",
+      "title": "攒余 Zanyu ${version}",
       "contents": [
         {
           "x": 150,
@@ -91,7 +91,7 @@
           ]
         }
       ],
-      "artifactName": "VaultLedger-${version}-win-${arch}.${ext}"
+      "artifactName": "Zanyu-${version}-win-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -99,7 +99,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "VaultLedger",
+      "shortcutName": "攒余 Zanyu",
       "installerLanguages": [
         "zh_CN"
       ],
@@ -110,5 +110,6 @@
   "devDependencies": {
     "electron": "31.7.7",
     "electron-builder": "^24.13.3"
-  }
+  },
+  "productName": "Zanyu"
 }

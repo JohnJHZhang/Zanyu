@@ -1,5 +1,75 @@
 # 更新日志
 
+## 3.0.0 — 2026-12-14
+
+正式更名为 **攒余 · Zanyu**。主版本号跳级，因为这次改动触及了三个"身份"层面：
+产品名、数据目录、密钥校验块——任一处处理不当都会让老用户的账本打不开。
+
+### 更名
+
+| 位置 | 旧 | 新 |
+| --- | --- | --- |
+| 产品名 | VaultLedger | 攒余 · Zanyu |
+| 包名 / 目录名 | `vaultledger` | `zanyu` |
+| appId | `com.johnjhzhang.vaultledger` | `com.johnjhzhang.zanyu` |
+| 界面标题 | VaultLedger | 攒余（副标 Zanyu） |
+| 导出文件名 | `vaultledger-*.csv` | `攒余-流水/持仓/债务/备份-*.csv` |
+| 安装包 | `VaultLedger-*.dmg/.exe` | `Zanyu-*.dmg/.exe` |
+| 菜单栏 | 关于 VaultLedger | 关于 攒余 Zanyu |
+
+侧边栏与登录页的品牌标记改为「攒」字。
+
+### 兼容性处理（关键）
+
+更名本身是文案工作，但下面两处如果只改文案，会造成真实的数据事故。
+
+**一、密钥校验块不能硬换（否则老账户永久锁定）**
+
+密码校验依赖一段固定明文（canary）。旧账户的校验块是用
+`VaultLedger::key-check::v2` 加密的，如果新版本只认 `Zanyu::key-check::v3`，
+老用户输入**正确密码**也会被判为"密码不正确"——账本就再也打不开了。
+
+现在校验时依次尝试：
+
+```
+Zanyu::key-check::v3        ← 新建 / 改密时写入
+VaultLedger::key-check::v2  ← 历史账户
+VaultLedger::key-check::v1  ← 更早的历史账户
+```
+
+任一命中即通过。新账户与改密后一律写新串，老账户在下次改密时自动升级。
+
+**二、数据目录要迁移（否则老账本"消失"）**
+
+Electron 的 `userData` 目录名取自 `package.json` 的 `name`，改名为 `zanyu` 后
+数据目录会从 `~/Library/Application Support/VaultLedger/` 变成 `.../zanyu/`。
+不做处理的话，升级后打开的是一个空账本，而数据其实还躺在旧目录里。
+
+`main.js` 增加了启动时的一次性迁移：
+
+- 检查 `vaultledger` / `VaultLedger` 旧目录
+- 只复制 `accounts.json`、`vault.json` 与 `backups/`，**目标已存在则跳过，绝不覆盖**
+- 迁移成功后写 `.migrated-from-vaultledger` 标记，避免用户删掉数据后又被"复活"
+- 全程异常捕获，迁移失败不影响应用启动
+
+### 修复
+
+**签名日志误报 `Identifier=?`**
+
+`codesign -dv` 把签名信息写到 stderr，而脚本只读了 stdout，于是每次构建都打印
+`Identifier=?`，看起来像签名失败。实际签名一直是正常的。现在同时读取两路输出，
+并额外打印 `flags=0x2(adhoc)` 便于核对。
+
+### 验证
+
+- 引擎：粘贴解析 / CSV 解析 / 股票盈亏 / 债务计算 全部通过
+- 多账户：隔离与切换 25/25
+- 端到端：页面渲染 38/38、交互流程 18/18
+- 兼容：旧校验块登录成功、错误密码被拒、新校验块正常
+- 打包：macOS arm64 + x64、Windows x64 三套产物，`codesign --verify --deep --strict` 返回 0
+
+---
+
 ## 2.0.2 — 2026-12-10
 
 修复新建账户自带示例数据的问题，新增多账户切换，并修掉了一个会导致跨账户数据被覆盖的严重缺陷。

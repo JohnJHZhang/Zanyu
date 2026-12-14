@@ -7,8 +7,8 @@
  *   这份签名就和实际内容对不上了。
  *   macOS 对「内容与签名不符」的包直接判为「已损坏」，
  *   对用户表现为：
- *     · 「VaultLedger.app」已损坏，无法打开
- *     · 未打开 VaultLedger.app，因其包含恶意软件
+ *     · 「Zanyu.app」已损坏，无法打开
+ *     · 未打开 Zanyu.app，因其包含恶意软件
  *
  *   仅设置 identity=null 只是跳过签名，并不会修好上面这份错位签名，
  *   所以必须在打包后把整棵 bundle 重新签一遍。
@@ -33,9 +33,11 @@ function run(cmd, args, opts = {}) {
 
 function tryRun(cmd, args) {
   try {
-    return { ok: true, out: run(cmd, args) };
+    return { ok: true, out: run(cmd, args), err: '' };
   } catch (err) {
-    return { ok: false, out: (err.stderr || '') + (err.stdout || '') };
+    // codesign 系列命令即使「成功解析」也会把信息写进 stderr，
+    // 所以这里把两路输出都保留，交给调用方自己判断。
+    return { ok: false, out: err.stdout || '', err: err.stderr || '' };
   }
 }
 
@@ -98,8 +100,9 @@ function signApp(appPath, log = console.log) {
   log(`  逐层签名 ${targets.length} 个内部组件…`);
   for (const t of targets) {
     const r = signPath(t);
-    if (!r.ok && !/replacing existing signature/.test(r.out)) {
-      log(`    ⚠ ${path.basename(t)}: ${r.out.trim().split('\n')[0]}`);
+    const rText = r.out + r.err;
+    if (!r.ok && !/replacing existing signature/.test(rText)) {
+      log(`    ⚠ ${path.basename(t)}: ${rText.trim().split('\n')[0]}`);
     }
   }
 
@@ -108,19 +111,26 @@ function signApp(appPath, log = console.log) {
   if (!main.ok) {
     // 部分场景 --entitlements 不被 ad-hoc 接受，退回不带 entitlements
     const retry = signPath(appPath);
-    if (!retry.ok) throw new Error('主程序签名失败：' + retry.out.trim());
+    if (!retry.ok) throw new Error('主程序签名失败：' + (retry.out + retry.err).trim());
   }
 
   // 校验
   const verify = tryRun('codesign', ['--verify', '--deep', '--strict', '--verbose=1', appPath]);
   if (!verify.ok) {
-    throw new Error('签名校验未通过：' + verify.out.trim());
+    throw new Error('签名校验未通过：' + (verify.out + verify.err).trim());
   }
   log('  ✅ 签名校验通过（deep + strict）');
 
+  // codesign -dv 把信息写到 stderr，所以这里同时读 stdout 与 stderr
   const dv = tryRun('codesign', ['-dv', '--verbose=2', appPath]);
-  const idLine = (dv.out.split('\n').find(l => /^Identifier=/.test(l)) || '').trim();
+  const dvText = (dv.out || '') + (dv.err || '');
+  const idLine = (dvText.split('\n').find(l => /^Identifier=/.test(l)) || '').trim();
+  const flagLine = (dvText.split('\n').find(l => /^CodeDirectory/.test(l)) || '').trim();
   log('  ' + (idLine || 'Identifier=?'));
+  if (flagLine) {
+    const m = flagLine.match(/flags=0x[0-9a-f]+\([^)]*\)/i);
+    if (m) log('  ' + m[0]);
+  }
 
   return true;
 }
@@ -142,7 +152,7 @@ module.exports.signApp = signApp;
 if (require.main === module) {
   const target = process.argv[2];
   if (!target) {
-    console.error('用法：node scripts/sign-mac.js <VaultLedger.app>');
+    console.error('用法：node scripts/sign-mac.js <Zanyu.app>');
     process.exit(1);
   }
   signApp(path.resolve(target));

@@ -1,5 +1,5 @@
 /* =========================================================================
- * VaultLedger · 应用状态与加密存储
+ * 攒余 Zanyu · 应用状态与加密存储
  *
  * 磁盘上只有两类文件：
  *   accounts.json  { accounts: [{id, name, saltB64, verifierB64, createdAt}] }
@@ -63,7 +63,7 @@
     route: 'dashboard',
     month: '',              // 当前查看月份 YYYY-MM
     search: '',
-    appInfo: { version: '2.0.2', platform: 'darwin' }
+    appInfo: { version: '3.0.0', platform: 'darwin' }
   };
 
   let vaultRecords = [];    // [{ id, acct, cipher }]

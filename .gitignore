@@ -1,12 +1,9 @@
-# 依赖与构建产物
 node_modules/
 dist/
 build/
-发布包/
 *.log
-*.tmp
-*.blockmap
-
-# 系统文件
 .DS_Store
-Thumbs.db
+*.tmp
+
+# 安装包与校验值走 GitHub Release，不进版本库
+发布包/

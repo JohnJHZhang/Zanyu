@@ -13,7 +13,23 @@
 
   const ITERATIONS = 210000;
   const KEY_BITS = 256;
-  const CANARY = 'VaultLedger::key-check::v2';
+
+  /*
+   * 校验块明文（canary）。
+   *
+   * 产品由 VaultLedger 更名为 攒余 · Zanyu，这里换成新串。
+   * 但旧账户的校验块是用旧串加密的 —— 若只认新串，老用户输入正确密码
+   * 也会被判为「密码不正确」，账本就永久打不开了。
+   * 因此校验时同时接受历史串，新建/改密时统一使用新串。
+   */
+  const CANARY = 'Zanyu::key-check::v3';
+  const LEGACY_CANARIES = [
+    'VaultLedger::key-check::v2',
+    'VaultLedger::key-check::v1'
+  ];
+  const CANARY_ALL = [CANARY].concat(LEGACY_CANARIES);
+
+  const FP_LABEL = 'Zanyu.fp';
 
   function b64(bytes) {
     let s = '';
@@ -84,12 +100,20 @@
     return seal(CANARY, key);
   }
 
+  /**
+   * 校验密码是否正确。
+   * 依次尝试当前与历史 canary，任一命中即视为正确
+   * —— 兼容更名前创建的旧账户。
+   */
   async function checkVerifier(verifierB64, key) {
-    try {
-      return (await open(verifierB64, key)) === CANARY;
-    } catch {
-      return false;
+    for (const c of CANARY_ALL) {
+      try {
+        if ((await open(verifierB64, key)) === c) return true;
+      } catch {
+        // 解密失败说明这串不是，继续试下一个
+      }
     }
+    return false;
   }
 
   /** 密钥指纹：HMAC-SHA256(固定串, 密钥) 前 8 字节，仅用于界面展示 */
@@ -104,7 +128,7 @@
     const hk = await crypto.subtle.importKey(
       'raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
     );
-    const mac = await crypto.subtle.sign('HMAC', hk, enc.encode('VaultLedger.fp'));
+    const mac = await crypto.subtle.sign('HMAC', hk, enc.encode(FP_LABEL));
     return Array.from(new Uint8Array(mac).slice(0, 8))
       .map(x => x.toString(16).toUpperCase().padStart(2, '0')).join('');
   }
@@ -117,6 +141,7 @@
   global.VLCrypto = {
     ITERATIONS,
     CANARY,
+    LEGACY_CANARIES,
     randomBytes,
     b64,
     unb64,

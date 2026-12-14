@@ -1,21 +1,86 @@
-# VaultLedger 2.0.2 · 本地加密记账与投资资产管理
+# 攒余 · Zanyu 3.0.0 · 本地加密记账与投资资产管理
+
+> 攒，是把零散的收支收拢起来；余，是收拢之后真正留下的那部分。
 
 跨平台（macOS / Windows）本地优先记账客户端。业务数据全部以 **AES-256-GCM** 加密后落盘，
 密码经 **PBKDF2-HMAC-SHA512（210,000 次迭代）** 派生密钥，口令与明文永不写盘。
 
-作者：©JohnJHZhang ｜ 版本：**2.0.2** ｜ 许可：MIT
+作者：©JohnJHZhang ｜ 版本：**3.0.0** ｜ 许可：MIT
 
 - GitHub：https://github.com/JohnJHZhang
 - 个人网站：https://johnjhzhang.com
 
 ---
 
-## 一、2.0.0 更新要点
+## 一、3.0.0 更新要点
 
-相比 1.0.0（原生 SwiftUI / 仅 macOS），2.0.0 是**架构级重写**：改用 Electron，
+**正式更名为「攒余 · Zanyu」。**
+
+旧名 VaultLedger 是英文的直白描述（vault + ledger），而「攒余」才是这个软件真正在做的事：
+把每一笔小额收支攒起来，看清自己到底余下多少。两者并列作为正式名称：中文用于界面，
+`Zanyu` 用于包名、目录与安装包。
+
+主版本号从 2.0.2 跳到 3.0.0，不是因为加了功能，而是因为这次改动触及了三个"身份"层面——
+产品名、数据目录、密钥校验块。任一处处理不当，老用户的账本就再也打不开。
+
+### 更名对照
+
+| 位置 | 旧 | 新 |
+| --- | --- | --- |
+| 产品名 | VaultLedger | 攒余 · Zanyu |
+| 包名 / 数据目录 | `vaultledger` | `zanyu` |
+| appId | `com.johnjhzhang.vaultledger` | `com.johnjhzhang.zanyu` |
+| 界面标题 | VaultLedger | 攒余（副标 Zanyu） |
+| 导出文件名 | `vaultledger-*.csv` | `攒余-流水/持仓/债务/备份-*.csv` |
+| macOS 安装包 | `VaultLedger-*.dmg` | `Zanyu-*.dmg` |
+| Windows 安装包 | `VaultLedger-*-win-x64.exe` | `Zanyu-*-win-x64.exe` |
+| 菜单栏 | 关于 VaultLedger | 关于 攒余 Zanyu |
+
+侧边栏与登录页的品牌标记改为「攒」字，右侧小字标注 `Zanyu`。
+
+### 老用户升级不会丢数据
+
+这是本次版本最需要说明的部分。更名看起来只是文案，实际上有两个地方会导致真实事故：
+
+**一、密钥校验块不能硬换，否则老账户永久锁定**
+
+密码校验依赖一段固定明文（canary）。旧账户的校验块是用 `VaultLedger::key-check::v2`
+加密的。如果新版本只认新串，老用户输入**正确密码**也会被判为"密码不正确"——
+账本就再也打不开了。现在的做法是校验时依次尝试三个串：
+
+```
+Zanyu::key-check::v3        ← 新建 / 改密时写入
+VaultLedger::key-check::v2  ← 2.x 账户
+VaultLedger::key-check::v1  ← 1.x 账户
+```
+
+任一命中即通过。新账户与改密后一律写新串，老账户在下一次改密时自动升级。
+
+**二、数据目录要迁移，否则老账本"消失"**
+
+Electron 的 `userData` 目录名取自 `package.json` 的 `name`。改名为 `zanyu` 后，数据目录
+会从 `~/Library/Application Support/VaultLedger/` 变成 `.../zanyu/`。不做处理的话，
+升级后打开的是一个空账本，而数据其实还躺在旧目录里。
+
+启动时会做一次性迁移：
+
+- 检查 `vaultledger` / `VaultLedger` 旧目录
+- 只复制 `accounts.json`、`vault.json` 与 `backups/`，**目标已存在则跳过，绝不覆盖**
+- 成功后写 `.migrated-from-vaultledger` 标记，避免用户删掉数据后又被"复活"
+- 全程异常捕获，迁移失败不影响应用启动
+
+### 其他修复
+
+- 修掉签名日志里 `Identifier=?` 的误报（`codesign -dv` 把信息写到 stderr，脚本只读了 stdout；实际签名一直是正常的）
+
+---
+
+## 二、2.0.0 以来的能力
+
+2.0.0 相比 1.0.0（原生 SwiftUI / 仅 macOS）是**架构级重写**：改用 Electron，
 一套代码同时产出 macOS 与 Windows 客户端，并新增股票投资管理、CSV 导入、粘贴识别、实时汇率四个模块。
 
-### 新增功能
+### 功能总览
 
 | # | 功能 | 说明 |
 | --- | --- | --- |
@@ -23,11 +88,12 @@
 | 2 | **CSV 导入** | 导入银行/支付宝/微信导出账单。自动嗅探分隔符、识别表头列语义、处理「借方/贷方」双列、带千分位与括号负数、BOM、引号转义；导入前可逐行勾选并自动检测重复 |
 | 3 | **股票管理** | 持仓管理、盈亏报表、股价自动更新、与日常收支合并的资产总览（详见下节） |
 | 4 | **外币实时汇率** | 以 CNY 为基准拉取实时汇率，港股/美股/日股/台股持仓自动折算为人民币口径统计 |
-| 5 | **作者信息区** | 侧边栏左下角固定展示作者 ID、GitHub、个人网站与版本号 |
+| 5 | **多账户切换** | 同机多账户，独立密钥、数据隔离、密码解锁切换 |
+| 6 | **作者信息区** | 侧边栏左下角固定展示作者 ID、GitHub、个人网站与版本号 |
 
-### 架构变化
+### 架构
 
-| 项目 | 1.0.0 | 2.0.0 |
+| 项目 | 1.0.0 | 3.0.0 |
 | --- | --- | --- |
 | 技术栈 | SwiftUI（原生） | Electron 31 + 原生 JS（无框架） |
 | 平台 | 仅 macOS | macOS（arm64 / x64）+ Windows（x64） |
@@ -163,21 +229,24 @@
 
 ## 七、数据位置
 
-| 平台 | 路径 |
-| --- | --- |
-| macOS | `~/Library/Application Support/VaultLedger/` |
-| Windows | `%APPDATA%\VaultLedger\` |
+| 平台 | 路径（3.0.0） | 旧版本路径（自动迁移） |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/Zanyu/` | `~/Library/Application Support/VaultLedger/` |
+| Windows | `%APPDATA%\Zanyu\` | `%APPDATA%\VaultLedger\` |
 
 目录内两个文件：
 
 - `accounts.json` —— 账户索引（名称、盐、校验块），不含任何业务数据
 - `vault.json` —— 全部业务记录的密文
 
+> 从 2.x 升级时，旧目录的数据会在首次启动时自动复制到新目录，旧目录保持原样不动
+> （相当于多留了一份备份，确认无误后可以自行删除）。
+>
 > 忘记密码无法恢复，这是加密的代价。请牢记密码并定期导出 CSV 备份。
 
 ---
 
-## 多账户与数据隔离
+## 七之二、多账户与数据隔离
 
 ### 新建账户是空白的
 
@@ -221,10 +290,10 @@
 
 ### macOS
 
-下载 `VaultLedger-2.0.2-arm64.dmg`（Apple Silicon）或 `VaultLedger-2.0.2.dmg`（Intel），
-双击挂载后把 VaultLedger 拖入「应用程序」。
+下载 `Zanyu-3.0.0-arm64.dmg`（Apple Silicon）或 `Zanyu-3.0.0.dmg`（Intel），
+双击挂载后把 Zanyu 拖入「应用程序」。
 
-应用采用 **ad-hoc 深度重签名**。从 2.0.1 起，打包流程会在塞入 `app.asar`、图标等内容后
+应用采用 **ad-hoc 深度重签名**。打包流程会在塞入 `app.asar`、图标等内容后
 对整棵 bundle 重新签名，因此不会再出现「已损坏」或「包含恶意软件」的判定。
 
 由于没有付费 Apple 开发者证书，无法做公证（notarization），首次打开仍可能出现
@@ -234,16 +303,19 @@
 - 终端执行：
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/VaultLedger.app
+xattr -dr com.apple.quarantine /Applications/Zanyu.app
 ```
 
-> 若你之前装过 2.0.0 并遇到「已损坏 / 恶意软件」，请先删除旧版本：
-> `rm -rf /Applications/VaultLedger.app`，再安装 2.0.1。
+> 从 2.x 升级：直接安装 3.0.0 即可，**不要先删旧版**——旧版的数据目录需要被
+> 3.0.0 首次启动时读取并迁移。确认新版本里账本完整之后，再删掉 `/Applications`
+> 里的旧 VaultLedger.app。
 
 ### Windows
 
-运行 `VaultLedger-2.0.2-win-x64.exe`，可选安装目录，自动创建桌面与开始菜单快捷方式。
+运行 `Zanyu-3.0.0-win-x64.exe`，可选安装目录，自动创建桌面与开始菜单快捷方式。
 若 SmartScreen 拦截，点击「更多信息 → 仍要运行」。
+
+> 从 2.x 升级同理：先安装 3.0.0 并确认数据已迁移，再卸载旧版。
 
 ### 校验安装包完整性
 
@@ -253,7 +325,7 @@ cd 发布包 && shasum -a 256 -c SHA256SUMS.txt
 
 ---
 
-## macOS 签名说明（为什么以前打不开）
+## 八之二、macOS 签名说明（为什么以前打不开）
 
 Electron 官方预编译包自带的是**链接器签名**（`linker-signed`）。当我们把 `app.asar`、
 图标、`Info.plist` 换成自己的内容后，这份旧签名就和实际字节不一致了：
@@ -275,11 +347,11 @@ Electron 官方预编译包自带的是**链接器签名**（`linker-signed`）�
 签名后的状态可自查：
 
 ```bash
-codesign -dv --verbose=2 /Applications/VaultLedger.app
-# 期望：Identifier=com.johnjhzhang.vaultledger
+codesign -dv --verbose=2 /Applications/Zanyu.app
+# 期望：Identifier=com.johnjhzhang.zanyu
 #       flags=0x2(adhoc)
 
-codesign --verify --deep --strict /Applications/VaultLedger.app
+codesign --verify --deep --strict /Applications/Zanyu.app
 # 期望：无输出，返回码 0
 ```
 
@@ -304,10 +376,15 @@ npm run dist:all   # 双端一起打包
 ### 测试
 
 ```bash
-node scripts/test-all.js
+node scripts/test-all.js                              # 8 个套件
+node scripts/verify-packaged.js /tmp/verify-zanyu/extracted   # 打包产物验证
 ```
 
-7 个套件：粘贴解析、CSV 解析、股票盈亏、债务计算、路由结构、页面渲染（jsdom）、交互流程。
+8 个套件：粘贴解析、CSV 解析、股票盈亏、债务计算、多账户隔离、路由结构、页面渲染（jsdom）、交互流程。
+
+`verify-packaged.js` 直接加载 asar 解包后的**真实打包文件**，验证脚本清单完整、
+10 个页面可渲染、示例数据可载入、磁盘密文不含任何明文——确保打出来的包能真正跑起来，
+而不只是源码目录能跑。当前 15/15 通过。
 
 ---
 

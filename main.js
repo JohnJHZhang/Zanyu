@@ -12,9 +12,66 @@ let mainWindow = null;
 
 /* ========================= 文件路径 ========================= */
 
+/**
+ * 旧版（VaultLedger）的数据目录名。
+ * Electron 的 userData 默认取 package.json 的 name 字段，
+ * 产品更名后 name 变为 zanyu，目录也跟着变。
+ * 如果不做迁移，老用户升级后会看到一个空账本 —— 数据其实还在旧目录里。
+ */
+const LEGACY_DIR_NAMES = ['vaultledger', 'VaultLedger'];
+
+/** 把旧目录里的数据搬到新目录，只搬一次，且绝不覆盖已有文件 */
+function migrateLegacyData(targetDir) {
+  try {
+    const base = app.getPath('appData');           // macOS: ~/Library/Application Support
+    for (const legacy of LEGACY_DIR_NAMES) {
+      const oldDir = path.join(base, legacy);
+      if (!fs.existsSync(oldDir)) continue;
+      if (path.resolve(oldDir) === path.resolve(targetDir)) continue;
+
+      // 迁移标记：搬过就不再重复，避免用户删掉书签后又"复活"旧数据
+      const stamp = path.join(targetDir, '.migrated-from-' + legacy.toLowerCase());
+      if (fs.existsSync(stamp)) continue;
+
+      const files = ['accounts.json', 'vault.json'];
+      let moved = 0;
+
+      for (const f of files) {
+        const src = path.join(oldDir, f);
+        const dst = path.join(targetDir, f);
+        if (!fs.existsSync(src)) continue;
+        // 目标已存在则不覆盖：以新目录的数据为准
+        if (fs.existsSync(dst)) continue;
+        try {
+          fs.copyFileSync(src, dst);
+          moved++;
+        } catch { /* 单个文件失败不影响其它 */ }
+      }
+
+      // 备份目录一并搬过来
+      const oldBackups = path.join(oldDir, 'backups');
+      const newBackups = path.join(targetDir, 'backups');
+      if (fs.existsSync(oldBackups) && !fs.existsSync(newBackups)) {
+        try {
+          fs.cpSync(oldBackups, newBackups, { recursive: true });
+          moved++;
+        } catch { /* 忽略 */ }
+      }
+
+      if (moved > 0) {
+        try { fs.writeFileSync(stamp, new Date().toISOString(), 'utf8'); } catch { /* 忽略 */ }
+        console.log(`[migrate] 已从 ${legacy} 迁移 ${moved} 项数据到 ${path.basename(targetDir)}`);
+      }
+    }
+  } catch (err) {
+    console.error('[migrate] 旧数据迁移失败：', err.message);
+  }
+}
+
 function dataDir() {
   const dir = app.getPath('userData');
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  migrateLegacyData(dir);
   return dir;
 }
 const indexPath = () => path.join(dataDir(), 'accounts.json');
@@ -355,7 +412,7 @@ ipcMain.handle('file:saveText', async (_e, { defaultName, content, kind }) => {
     : [{ name: 'JSON 备份', extensions: ['json'] }];
   const res = await dialog.showSaveDialog(mainWindow, {
     title: '导出数据',
-    defaultPath: path.join(app.getPath('documents'), defaultName || 'vaultledger-export.csv'),
+    defaultPath: path.join(app.getPath('documents'), defaultName || 'zanyu-export.csv'),
     filters,
     properties: ['createDirectory', 'showOverwriteConfirmation']
   });
@@ -402,8 +459,8 @@ ipcMain.handle('app:info', () => ({
 function showAbout() {
   dialog.showMessageBox(mainWindow, {
     type: 'info',
-    title: '关于 VaultLedger',
-    message: `VaultLedger ${app.getVersion()}`,
+    title: '关于 攒余 Zanyu',
+    message: `攒余 · Zanyu ${app.getVersion()}`,
     detail: [
       '本地加密记账与投资资产管理',
       'AES-256-GCM 加密 · PBKDF2-HMAC-SHA512 210,000 次',
@@ -423,21 +480,21 @@ function buildMenu() {
   const appMenu = IS_MAC
     ? [{
         role: 'appMenu',
-        label: 'VaultLedger',
+        label: '攒余 Zanyu',
         submenu: [
-          { label: '关于 VaultLedger', click: showAbout },
+          { label: '关于 攒余 Zanyu', click: showAbout },
           { type: 'separator' },
-          { role: 'hide', label: '隐藏 VaultLedger' },
+          { role: 'hide', label: '隐藏 攒余 Zanyu' },
           { role: 'hideOthers', label: '隐藏其他' },
           { role: 'unhide', label: '显示全部' },
           { type: 'separator' },
-          { role: 'quit', label: '退出 VaultLedger' }
+          { role: 'quit', label: '退出 攒余 Zanyu' }
         ]
       }]
     : [{
         label: '文件',
         submenu: [
-          { label: '关于 VaultLedger', click: showAbout },
+          { label: '关于 攒余 Zanyu', click: showAbout },
           { type: 'separator' },
           { role: 'quit', label: '退出' }
         ]
