@@ -1,13 +1,14 @@
 /* =========================================================================
  * DOM 层端到端验证（jsdom）
  * 目标：不依赖窗口服务器，真实加载 index.html 的 20 个脚本，
- *       走完 注册 → 载入示例 → 11 个页面渲染 → 交互 全流程，
+ *       走完 注册 → 写入测试数据 → 11 个页面渲染 → 交互 全流程，
  *       捕获任何 console.error / 未捕获异常。
  * ========================================================================= */
 const fs = require('fs');
 const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const nodeCrypto = require('crypto');
+const { seedTestData } = require('./test-fixtures');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -68,7 +69,13 @@ window.VaultAPI = {
   openExternal: async () => ({ ok: true }),
   showItemInFolder: async () => ({ ok: true }),
   readClipboard: async () => '',
-  appInfo: async () => ({ version: '2.0.0', platform: 'darwin', electron: '31.7.7', userData: '/mock' })
+  appInfo: async () => ({ version: '0.0.0-test', platform: 'darwin', electron: '31.7.7', userData: '/mock' }),
+  checkUpdate: async () => ({ ok: false, reason: 'test' }),
+  bootReport: async () => ({ from: '', to: '0.0.0-test', changed: false, cache: null, backup: null, health: null }),
+  backupNow: async () => ({ ok: true, name: 'ledger-test', files: ['accounts.json', 'vault.json'] }),
+  listBackups: async () => [],
+  restoreBackup: async () => ({ ok: false, error: 'test' }),
+  purgeCache: async () => ({ ok: true, removed: 0, bytes: 0, failed: [] })
 };
 
 /* ---------- 手动注入脚本（jsdom 不自动加载 file:// 外部 script） ---------- */
@@ -118,18 +125,23 @@ function ok(name, cond, detail) {
   ok('boot 后根节点有内容', root.children.length > 0, 'children=' + root.children.length);
   ok('未登录时显示登录卡片', !!document.querySelector('.auth-card'));
 
-  // 注册账户（带示例数据）
+  // 注册账户（空账本，测试数据自行构造）
   let registerErr = null;
   try {
-    await g.Store.createAccount('测试账户', 'demo123456', true);
+    await g.Store.createAccount('测试账户', 'demo123456');
   } catch (e) { registerErr = e.message; }
   ok('注册账户成功', !registerErr, registerErr || '');
+  ok('新账户是空账本', g.Store.state.entries.length === 0 && g.Store.state.stocks.length === 0,
+    `entries=${g.Store.state.entries.length} stocks=${g.Store.state.stocks.length}`);
+
+  // 写入测试数据，供后续页面渲染与统计断言使用
+  await seedTestData(window);
   await new Promise(r => setTimeout(r, 800));
 
   ok('注册后进入主界面', !!document.querySelector('.sidebar'),
     'sidebar=' + !!document.querySelector('.sidebar'));
   ok('侧边栏含作者 ID', document.body.textContent.includes('JohnJHZhang'));
-  ok('侧边栏含版本号', document.body.textContent.includes('2.0.0'));
+  ok('侧边栏含版本号', document.body.textContent.includes('0.0.0-test'));
   ok('侧边栏含 GitHub 链接', !!document.querySelector('a[href*="github.com"]'));
   ok('侧边栏含个人网站链接', !!document.querySelector('a[href*="johnjhzhang.com"]'));
   ok('侧边栏含股票管理入口', document.body.textContent.includes('股票管理'));
@@ -153,6 +165,18 @@ function ok(name, cond, detail) {
     } catch (e) {
       ok(`页面渲染 ${label}`, false, e.message);
     }
+  }
+
+  // 安全页的备份卡片
+  {
+    g.Store.state.route = 'security';
+    g.Store.emit();
+    await new Promise(r => setTimeout(r, 260));
+    const txt = (document.querySelector('.content') || root).textContent;
+    ok('安全页有「本机备份」卡片', txt.includes('本机备份'));
+    ok('备份卡片说明自动快照', txt.includes('自动把账本复制'));
+    ok('备份卡片提供立即备份入口', !!Array.from(document.querySelectorAll('button'))
+      .find(b => b.textContent.includes('立即备份')));
   }
 
   // 记账写入

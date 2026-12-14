@@ -4,11 +4,18 @@ const { app, BrowserWindow, Menu, shell, dialog, ipcMain, clipboard } = require(
 const https = require('https');
 const path = require('path');
 const fs = require('fs');
+const maintenance = require('./lib/maintenance');
 
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 
 let mainWindow = null;
+
+/**
+ * 本次启动的维护结果（版本变更、缓存清理数量、账本恢复情况）。
+ * 渲染层启动后会取一次，仅用于在设置页给出一条不打扰的提示。
+ */
+let bootReport = null;
 
 /* ========================= 文件路径 ========================= */
 
@@ -96,6 +103,37 @@ function writeJson(p, obj) {
   const tmp = p + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
   fs.renameSync(tmp, p);
+}
+
+/**
+ * 账本写入的唯一入口。
+ *
+ * 比裸 writeJson 多三层保护：
+ *   1. 护栏：拒绝空内容 / 体积断崖式缩水，防止一次异常把整本账写没
+ *   2. 首次写入前留底：账本从"没有"变成"有"的瞬间先备份，后面怎么改都有退路
+ *   3. 原子写：临时文件 + rename
+ *
+ * @returns {{ ok: boolean, bytes?: number, error?: string }}
+ */
+function writeLedger(p, obj, kind) {
+  const text = JSON.stringify(obj);
+  const guard = maintenance.guardOverwrite(p, text);
+  if (!guard.ok) {
+    console.error(`[ledger] 拒绝写入 ${path.basename(p)}：${guard.reason}`);
+    return { ok: false, error: `${guard.reason}，已阻止写入以保护账本` };
+  }
+
+  // 本来没有账本、这次要写入了 —— 先给当前状态留一份，避免首次写坏无退路
+  if (guard.before === 0) {
+    try { maintenance.backupLedger(dataDir(), app.getVersion()); } catch { /* 备份失败不阻断写入 */ }
+  }
+
+  try {
+    writeJson(p, obj);
+    return { ok: true, bytes: fs.statSync(p).size };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
 }
 
 /* ========================= 窗口 ========================= */
@@ -360,26 +398,231 @@ ipcMain.handle('fx:fetch', async (_e, force) => {
   }
 });
 
+/* ========================= 版本更新检测 ========================= */
+
+const REPO = 'JohnJHZhang/Zanyu';
+const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
+const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
+const UPDATE_TTL = 30 * 60 * 1000;        // 同一会话半小时内不重复请求
+const UPDATE_ATTEMPT_GAP = 60 * 1000;     // 失败后 1 分钟内不再重试
+
+let updateCache = { at: 0, attemptedAt: 0, data: null };
+
+/**
+ * 版本号比较。
+ * 只取数字段比较，忽略 v 前缀与 -beta.1 之类的预发布后缀；
+ * 段数不同时短的补 0（1.2 == 1.2.0）。
+ * @returns {number} 正数表示 a 比 b 新
+ */
+function compareVersion(a, b) {
+  const norm = v => String(v || '')
+    .trim()
+    .replace(/^v/i, '')
+    .split(/[-+]/)[0]                 // 丢掉预发布后缀
+    .split('.')
+    .map(x => parseInt(x, 10))
+    .map(x => (Number.isFinite(x) ? x : 0));
+
+  const A = norm(a);
+  const B = norm(b);
+  const len = Math.max(A.length, B.length);
+  for (let i = 0; i < len; i++) {
+    const x = A[i] || 0;
+    const y = B[i] || 0;
+    if (x !== y) return x - y;
+  }
+  return 0;
+}
+
+/** 从 release 里挑出与当前平台匹配的下载包 */
+function pickAsset(assets, platform) {
+  const list = Array.isArray(assets) ? assets : [];
+  if (platform === 'darwin') {
+    // 优先 Apple Silicon 的 dmg，其次通用 dmg
+    return list.find(a => /\.dmg$/i.test(a.name) && /amd64|x64/i.test(a.name) === false && /arm64|aarch64/i.test(a.name))
+        || list.find(a => /\.dmg$/i.test(a.name))
+        || null;
+  }
+  if (platform === 'win32') {
+    return list.find(a => /\.exe$/i.test(a.name)) || list.find(a => /\.zip$/i.test(a.name)) || null;
+  }
+  return null;
+}
+
+/**
+ * 检查 GitHub 上是否有新版本。
+ *
+ * 设计原则：这是辅助功能，绝不能影响主流程——
+ * 离线、超时、限流、接口改版，一律安静地失败，只在返回值里带上原因。
+ *
+ * @param {boolean} force 忽略缓存，用于用户手动点击「检查更新」
+ */
+async function checkUpdate(force) {
+  const now = Date.now();
+  const current = app.getVersion();
+
+  if (!force) {
+    if (updateCache.data && now - updateCache.at < UPDATE_TTL) {
+      return { ...updateCache.data, cached: true };
+    }
+    if (now - updateCache.attemptedAt < UPDATE_ATTEMPT_GAP) {
+      return { ok: false, current, reason: 'too-soon' };
+    }
+  }
+
+  updateCache.attemptedAt = now;
+
+  try {
+    const { buffer } = await httpGet(RELEASES_API, {
+      timeout: 8000,
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': `Zanyu/${current}`
+      }
+    });
+
+    const j = JSON.parse(buffer.toString('utf8'));
+    if (!j || !j.tag_name) throw new Error('接口返回缺少 tag_name');
+
+    const latest = String(j.tag_name).replace(/^v/i, '');
+    const newer = compareVersion(latest, current) > 0;
+    const asset = pickAsset(j.assets, process.platform);
+
+    const data = {
+      ok: true,
+      current,
+      latest,
+      newer,
+      tag: j.tag_name,
+      name: j.name || j.tag_name,
+      url: j.html_url || RELEASES_PAGE,
+      notes: typeof j.body === 'string' ? j.body : '',
+      publishedAt: j.published_at || null,
+      downloadUrl: (asset && asset.browser_download_url) || (j.html_url || RELEASES_PAGE),
+      downloadName: asset ? asset.name : null,
+      checkedAt: now
+    };
+
+    updateCache = { ...updateCache, at: now, data };
+    return data;
+  } catch (err) {
+    // 网络失败时如果有旧结果，继续用旧的（stale），避免界面上版本提醒忽隐忽现
+    if (updateCache.data) {
+      return { ...updateCache.data, cached: true, stale: true, error: err.message };
+    }
+    return { ok: false, current, reason: err.message };
+  }
+}
+
+ipcMain.handle('update:check', (_e, force) => checkUpdate(!!force));
+
+ipcMain.handle('update:open', () => {
+  const url = (updateCache.data && updateCache.data.url) || RELEASES_PAGE;
+  try { shell.openExternal(url); return { ok: true }; }
+  catch { return { ok: false }; }
+});
+
+ipcMain.handle('update:download', () => {
+  const url = (updateCache.data && updateCache.data.downloadUrl) || RELEASES_PAGE;
+  try { shell.openExternal(url); return { ok: true }; }
+  catch { return { ok: false }; }
+});
+
 /* ========================= 存储 ========================= */
 
 ipcMain.handle('vault:loadIndex', () => readJson(indexPath(), { accounts: [] }));
 ipcMain.handle('vault:saveIndex', (_e, obj) => {
-  try { writeJson(indexPath(), obj || { accounts: [] }); return { ok: true }; }
-  catch (err) { return { ok: false, error: err.message }; }
+  const safe = (obj && Array.isArray(obj.accounts)) ? obj : { accounts: [] };
+  const res = writeLedger(indexPath(), safe, 'index');
+  return res.ok ? { ok: true, accounts: safe.accounts.length } : res;
 });
 
 ipcMain.handle('vault:load', () => readJson(vaultPath(), { records: [] }));
 ipcMain.handle('vault:save', (_e, obj) => {
-  try {
-    const safe = { records: Array.isArray(obj && obj.records) ? obj.records : [] };
-    writeJson(vaultPath(), safe);
-    return { ok: true, bytes: fs.statSync(vaultPath()).size, count: safe.records.length };
-  } catch (err) {
-    return { ok: false, error: err.message };
-  }
+  const safe = { records: Array.isArray(obj && obj.records) ? obj.records : [] };
+  const res = writeLedger(vaultPath(), safe, 'vault');
+  return res.ok ? { ok: true, bytes: res.bytes, count: safe.records.length } : res;
 });
 
 ipcMain.handle('vault:path', () => ({ dir: dataDir(), db: vaultPath(), index: indexPath() }));
+
+/* ========================= 账本维护 ========================= */
+
+/** 启动期维护结果：版本是否变了、清了多少缓存、有没有从备份恢复过 */
+ipcMain.handle('vault:bootReport', () => bootReport || {
+  from: '', to: app.getVersion(), changed: false, cache: null, backup: null, health: null
+});
+
+/** 立即备份一次，返回备份目录名 */
+ipcMain.handle('vault:backupNow', () => {
+  const r = maintenance.backupLedger(dataDir(), app.getVersion());
+  return {
+    ok: r.ok,
+    name: r.dir ? path.basename(r.dir) : '',
+    files: r.files || [],
+    error: r.error,
+    skipped: r.skipped || ''
+  };
+});
+
+/** 列出可用备份（供设置页展示与选择恢复） */
+ipcMain.handle('vault:listBackups', () => {
+  return maintenance.listBackups(dataDir()).map(b => ({
+    name: b.name,
+    files: b.files,
+    bytes: b.bytes,
+    mtime: b.mtime
+  }));
+});
+
+/**
+ * 从指定备份恢复账本。
+ * 恢复前先把"当前账本"另存一份进备份目录 ——
+ * 万一用户选错了备份，还能退回来。
+ */
+ipcMain.handle('vault:restoreBackup', (_e, name) => {
+  const dir = dataDir();
+  const list = maintenance.listBackups(dir);
+  const hit = list.find(b => b.name === name);
+  if (!hit) return { ok: false, error: '找不到该备份' };
+
+  // 先给现状留底
+  const safety = maintenance.backupLedger(dir, 'before-restore');
+
+  const restored = [];
+  const failed = [];
+  for (const f of hit.files) {
+    const src = path.join(hit.dir, f);
+    const dst = path.join(dir, f);
+    const kind = f === 'accounts.json' ? 'index' : 'vault';
+    if (maintenance.ledgerHealth(src, kind).state !== 'ok') {
+      failed.push({ file: f, reason: '备份文件本身不可用' });
+      continue;
+    }
+    const tmp = dst + '.restore.tmp';
+    try {
+      fs.copyFileSync(src, tmp);
+      fs.renameSync(tmp, dst);
+      restored.push(f);
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch { /* 忽略 */ }
+      failed.push({ file: f, reason: err.message });
+    }
+  }
+
+  return {
+    ok: restored.length > 0,
+    restored,
+    failed,
+    safety: safety.dir ? path.basename(safety.dir) : ''
+  };
+});
+
+/** 清一次渲染缓存（设置页的手动入口，正常升级会自动执行） */
+ipcMain.handle('vault:purgeCache', () => {
+  const r = maintenance.purgeRenderCache(dataDir());
+  return { ok: r.failed.length === 0, removed: r.removed, bytes: r.bytes, failed: r.failed };
+});
 
 ipcMain.handle('vault:stats', () => {
   const v = readJson(vaultPath(), { records: [] });
@@ -535,6 +778,28 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    /*
+     * 启动维护必须在建窗口之前跑完：
+     *   - 升级后先清缓存，窗口首次加载拿到的就是新版本的资源
+     *   - 账本若在上次异常退出时写坏，先修好再让渲染层读取
+     * 整个过程只读账本 + 删缓存，出错也绝不阻断启动。
+     */
+    try {
+      bootReport = maintenance.runVersionMaintenance(app.getPath('userData'), app.getVersion());
+      if (bootReport.changed) {
+        const c = bootReport.cache || { removed: 0, bytes: 0 };
+        console.log(`[maintenance] ${bootReport.from} → ${bootReport.to}：`
+          + `清理缓存 ${c.removed} 项 / ${(c.bytes / 1048576).toFixed(1)} MB`);
+      }
+      if (bootReport.health && bootReport.health.restored.length) {
+        console.log('[maintenance] 已从备份恢复账本：'
+          + bootReport.health.restored.map(r => r.file + '←' + r.from).join(', '));
+      }
+    } catch (err) {
+      console.error('[maintenance] 启动维护失败（不影响使用）：', err.message);
+      bootReport = null;
+    }
+
     buildMenu();
     createWindow();
     app.on('activate', () => {
@@ -544,5 +809,26 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => {
     if (!IS_MAC) app.quit();
+  });
+
+  /*
+   * 退出前留一份账本快照。
+   *
+   * 这一步和"升级时备份"是互补的：升级备份发生在启动阶段，
+   * 那时旧版本已经退出、新版本已经替换，能拿到的只是"升级后"的状态。
+   * 真正最坏的情况是 —— 用户装完新版本、打开、发现账本空了，
+   * 而此时 backups/ 里如果只有升级后的空快照就彻底没救了。
+   * 因此在每次正常退出时滚一份，保证永远有一个"上次关窗时"的完整账本。
+   */
+  let quitting = false;
+  app.on('before-quit', () => {
+    if (quitting) return;
+    quitting = true;
+    try {
+      const r = maintenance.backupLedger(app.getPath('userData'), app.getVersion(), { keep: 40 });
+      if (r.ok && r.dir) console.log('[maintenance] 退出前已备份账本：' + path.basename(r.dir));
+    } catch (err) {
+      console.error('[maintenance] 退出备份失败：', err.message);
+    }
   });
 }

@@ -77,7 +77,154 @@
     root.appendChild(app);
   }
 
-  /* -------------------- 侧边栏 -------------------- */
+  /**
+   * 版本号行。
+   *
+   * 有新版时「版本 3.2.0」后面挂一个可点击的「可更新」小徽标，
+   * 点击打开更新面板。没有新版就只是纯文字，不占额外空间。
+   */
+  function versionRow(st) {
+    const up = st.update;
+    const hasNew = up && up.ok && up.newer;
+
+    const label = h('span.foot-version-text', '版本 ' + st.appInfo.version);
+
+    if (!hasNew) {
+      return h('div.foot-version-line', label);
+    }
+
+    return h('div.foot-version-line',
+      label,
+      h('button.update-badge', {
+        title: `发现新版本 ${up.latest}，点击查看`,
+        onclick: () => openUpdatePanel()
+      },
+        h('span.update-dot'),
+        h('span', '可更新')
+      )
+    );
+  }
+
+  /* -------------------- 更新面板 -------------------- */
+
+  /**
+   * 把 GitHub Release 的 Markdown 正文压成纯文本摘要。
+   * 不做完整 Markdown 渲染——够看出这次更新了什么就行，
+   * 而且能避免引入第三方解析器（本项目零运行时依赖）。
+   */
+  function releaseSummary(md, maxLines) {
+    if (!md) return [];
+    return String(md)
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map(line => line
+        .replace(/^#{1,6}\s*/, '')                    // 标题符号
+        .replace(/^\s*[-*+]\s+/, '· ')                // 列表符号
+        .replace(/`([^`]*)`/g, '$1')                  // 行内代码
+        .replace(/\*\*([^*]*)\*\*/g, '$1')            // 粗体
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')      // 链接只留文字
+        .trim())
+      .filter(line => line && !/^[|>-]/.test(line))   // 丢掉表格、引用、分隔线
+      .slice(0, maxLines || 14);
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
+  function openUpdatePanel() {
+    const up = Store.state.update;
+
+    const done = () => { if (m) m.close(); };
+
+    const m = UI.openModal({
+      title: '版本更新',
+      width: '520px',
+      body: buildUpdateBody(up),
+      footer: [
+        h('button.btn', { onclick: () => checkUpdateNow(done) }, '重新检查'),
+        (up && up.ok && up.newer)
+          ? h('button.btn.btn-primary', {
+              onclick: () => {
+                if (VaultAPI.openDownload) VaultAPI.openDownload();
+                else UI.toast('已在浏览器中打开下载页', 'info');
+              }
+            }, '前往下载')
+          : h('button.btn.btn-primary', { onclick: done }, '知道了')
+      ]
+    });
+
+    return m;
+  }
+
+  function buildUpdateBody(up) {
+    const st = Store.state;
+
+    if (!up) {
+      return h('div', { style: { fontSize: '12.5px', color: 'var(--ink-3)' } },
+        '正在检查最新版本…');
+    }
+
+    if (!up.ok) {
+      return h('div',
+        h('div', { style: { fontSize: '12.5px', color: 'var(--ink-2)' } },
+          '暂时无法连接 GitHub 查询更新。'),
+        h('div', { style: { fontSize: '11.5px', color: 'var(--ink-4)', marginTop: '6px' } },
+          '离线或网络受限时属于正常情况，不影响记账与本地数据。'),
+        up.reason
+          ? h('div', { style: { fontSize: '11px', color: 'var(--ink-4)', marginTop: '4px' } },
+              '原因：' + up.reason)
+          : null
+      );
+    }
+
+    if (!up.newer) {
+      return h('div',
+        h('div', { style: { fontSize: '13px', fontWeight: '600' } }, '已是最新版本'),
+        h('div', { style: { fontSize: '11.5px', color: 'var(--ink-3)', marginTop: '6px' } },
+          `当前 ${up.current} 就是 GitHub 上的最新发布。`),
+        up.publishedAt
+          ? h('div', { style: { fontSize: '11px', color: 'var(--ink-4)', marginTop: '4px' } },
+              '最新版本发布于 ' + fmtDate(up.publishedAt))
+          : null
+      );
+    }
+
+    const lines = releaseSummary(up.notes, 16);
+
+    return h('div',
+      h('div.update-head',
+        h('div',
+          h('div.update-version-row',
+            h('span.update-from', up.current),
+            h('span.update-arrow', '→'),
+            h('span.update-to', up.latest)
+          ),
+          h('div.update-sub',
+            (up.name || '') + (up.publishedAt ? ' · ' + fmtDate(up.publishedAt) : ''))
+        )
+      ),
+      h('div.update-notes',
+        lines.length
+          ? lines.map(l => h('div.update-note-line', l))
+          : h('div.update-note-line', '本次更新暂无详细说明。')
+      ),
+      h('div.update-tip',
+        '更新会覆盖安装程序，账本数据保存在本机数据目录，不会被覆盖或清空。')
+    );
+  }
+
+  async function checkUpdateNow(modalDone) {
+    try {
+      await Store.checkUpdate(true);
+    } finally {
+      if (modalDone) modalDone();
+    }
+  }
 
   function sidebar() {
     const st = Store.state;
@@ -137,7 +284,7 @@
         linkBtn('◍', 'johnjhzhang.com', AUTHOR.site)
       ),
       h('div.foot-version',
-        h('span', '版本 ' + st.appInfo.version),
+        versionRow(st),
         h('span.crypto-pill', '🔒 已加密')
       )
     );

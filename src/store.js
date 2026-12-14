@@ -63,7 +63,9 @@
     route: 'dashboard',
     month: '',              // 当前查看月份 YYYY-MM
     search: '',
-    appInfo: { version: '3.1.0', platform: 'darwin' }
+    appInfo: { version: '3.2.0', platform: 'darwin' },
+    update: null,           // { ok, current, latest, newer, url, notes, ... }
+    updateChecking: false
   };
 
   let vaultRecords = [];    // [{ id, acct, cipher }]
@@ -150,7 +152,7 @@
     if (!res || !res.ok) throw new Error((res && res.error) || '保存账户索引失败');
   }
 
-  async function createAccount(name, password, withDemo) {
+  async function createAccount(name, password) {
     const nm = String(name || '').trim();
     if (!nm) throw new Error('请输入账户名称');
     if (String(password || '').length < 6) throw new Error('密码至少 6 位字符');
@@ -175,7 +177,6 @@
     await saveAccounts();
     await openSession(meta, key);
 
-    if (withDemo) await seedDemo();
   }
 
   async function login(account, password) {
@@ -710,145 +711,6 @@
     return out;
   }
 
-  /* ================= 示例数据 ================= */
-
-  async function seedDemo() {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const p2 = n => String(n).padStart(2, '0');
-    const ds = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-
-    const out = [];
-    const expenseTemplate = [
-      ['餐饮', 38, '午餐 · 公司楼下'], ['交通', 12, '地铁通勤'], ['购物', 268, '超市采购'],
-      ['居住', 4800, '房租'], ['水电燃气', 186, '水电费'], ['通讯', 59, '话费'],
-      ['娱乐', 128, '电影'], ['医疗', 320, '体检'], ['教育', 599, '网课'],
-      ['人情往来', 500, '份子钱'], ['旅行', 1280, '周末出游'], ['保险', 260, '商业医疗险']
-    ];
-    const wallets = CATEGORIES.wallets;
-
-    for (let back = 5; back >= 0; back--) {
-      const base = new Date(now.getFullYear(), now.getMonth() - back, 1);
-      // 工资
-      const payDay = new Date(base.getFullYear(), base.getMonth(), 9);
-      if (payDay <= today) {
-        out.push({
-          kind: 'income', amount: 18600 + Math.floor(Math.random() * 13) * 100,
-          category: '工资薪金', wallet: '银行卡', note: '月度薪资', date: ds(payDay)
-        });
-      }
-      // 投资收益
-      if (back % 2 === 0) {
-        const d = new Date(base.getFullYear(), base.getMonth(), 17);
-        if (d <= today) {
-          out.push({
-            kind: 'income', amount: (8 + Math.floor(Math.random() * 19)) * 100,
-            category: '投资收益', wallet: '支付宝', note: '基金分红', date: ds(d)
-          });
-        }
-      }
-      // 支出
-      expenseTemplate.forEach(([cat, amt, note], i) => {
-        const d = new Date(base.getFullYear(), base.getMonth(), Math.min(i * 2 + 2, 26));
-        if (d > today) return;
-        const wobble = 1 + (Math.random() * 0.4 - 0.18);
-        out.push({
-          kind: 'expense',
-          amount: Math.round(amt * wobble),
-          category: cat,
-          wallet: wallets[i % wallets.length],
-          note: i % 3 === 0 ? '示例数据 · 可删除' : note,
-          date: ds(d)
-        });
-      });
-    }
-
-    await addEntries(out);
-
-    await saveBudget({ scope: 'total', category: '', amount: 12000, threshold: 0.8 });
-    for (const [cat, amt] of [['餐饮', 1800], ['购物', 2000], ['交通', 600], ['娱乐', 800]]) {
-      await saveBudget({ scope: 'category', category: cat, amount: amt, threshold: 0.85 });
-    }
-
-    // 示例持仓
-    const mk = (code, name, market, sector, trades) => ({
-      code, name, market, sector, note: '示例数据 · 可删除',
-      trades: trades.map(t => Object.assign({ id: UI.uid(), createdAt: Date.now() }, t))
-    });
-
-    await saveStock(mk('600519', '贵州茅台', 'A', '消费', [
-      { type: 'buy', date: shiftDate(-120), quantity: 100, price: 1450, fee: 15 },
-      { type: 'dividend', date: shiftDate(-30), quantity: 100, price: 24.5, fee: 0 }
-    ]));
-    await saveStock(mk('00700', '腾讯控股', 'HK', '科技', [
-      { type: 'buy', date: shiftDate(-200), quantity: 200, price: 320, fee: 30 },
-      { type: 'sell', date: shiftDate(-60), quantity: 100, price: 380, fee: 22 }
-    ]));
-    await saveStock(mk('AAPL', 'Apple Inc.', 'US', '科技', [
-      { type: 'buy', date: shiftDate(-300), quantity: 50, price: 185, fee: 1.5 }
-    ]));
-
-    // 示例债务：一笔房贷（负债，等额本息）、一笔信用卡分期（负债）、一笔借出（应收）
-    const backDate = (days) => shiftDate(-days);
-
-    /**
-     * 按「起始日已过去几期」生成已还款记录，
-     * 让示例数据里的「下期到期」「已还期数」「剩余待还」都落在合理状态，
-     * 而不是全部停在 0%（否则 420 天前的房贷会显示下期在去年）。
-     */
-    function paidSoFar(startDate, terms, principal, annualRate, method) {
-      const sched = VLDebt.schedule(principal, annualRate, terms, method, startDate);
-      const today = new Date();
-      const out = [];
-      for (const s of sched) {
-        if (new Date(s.dueDate) > today) break;
-        out.push({
-          id: UI.uid(),
-          date: s.dueDate,
-          amount: s.payment,
-          note: `第 ${s.period} 期`,
-          period: s.period,
-          createdAt: Date.now()
-        });
-      }
-      return out;
-    }
-
-    const mortgagePlan = { terms: 240, method: 'equalInstallment', totalRepayment: 0 };
-    await saveDebt({
-      title: '首套房贷', counterparty: '招商银行', direction: 'liability', kind: '房贷',
-      principal: 860000, startDate: backDate(420), annualRate: 4.2,
-      note: '示例数据 · 可删除',
-      payments: paidSoFar(backDate(420), 240, 860000, 4.2, 'equalInstallment'),
-      plan: mortgagePlan
-    });
-
-    const cardPlan = { terms: 12, method: 'equalInstallment', totalRepayment: 0 };
-    await saveDebt({
-      title: '信用卡分期', counterparty: '中信银行', direction: 'liability', kind: '信用卡分期',
-      principal: 24000, startDate: backDate(120), annualRate: 13.5,
-      note: '示例数据 · 可删除',
-      payments: paidSoFar(backDate(120), 12, 24000, 13.5, 'equalInstallment'),
-      plan: cardPlan
-    });
-
-    await saveDebt({
-      title: '借给同学', counterparty: '王同学', direction: 'receivable', kind: '亲友借款',
-      principal: 15000, startDate: backDate(96), annualRate: 0,
-      note: '示例数据 · 可删除', payments: [],
-      plan: { terms: 12, method: 'interestFirst', totalRepayment: 0 }
-    });
-
-    function shiftDate(days) {
-      const d = new Date();
-      d.setDate(d.getDate() + days);
-      return ds(d);
-    }
-
-    UI.toast('示例数据已载入，可随时删除', 'ok');
-    refreshQuotes(true);
-  }
-
   /* ================= 初始化 ================= */
 
   async function boot() {
@@ -859,12 +721,57 @@
     } catch { /* 忽略 */ }
     state.ready = true;
     emit();
+
+    // 版本检查放在启动之后单独跑：它要联网，不能挡住首屏渲染，
+    // 而且它失败也不该影响任何功能。
+    checkUpdateSoon();
+  }
+
+  /**
+   * 静默检查新版本。
+   *
+   * 默认延迟 1.5 秒再发请求——启动瞬间有窗口创建、解密账本等更重要的活，
+   * 检查更新是锦上添花，不该和它们抢。整个过程不弹窗、不报错，
+   * 只在成功且确有新版时把结果写进 state，由侧边栏自己长出徽标。
+   */
+  function checkUpdateSoon(delay) {
+    if (!VaultAPI || typeof VaultAPI.checkUpdate !== 'function') return;
+    setTimeout(async () => {
+      try {
+        const res = await VaultAPI.checkUpdate(false);
+        if (res && res.ok) {
+          state.update = res;
+          emit();
+        }
+      } catch { /* 版本检查失败完全静默 */ }
+    }, typeof delay === 'number' ? delay : 1500);
+  }
+
+  /** 手动检查（更新面板里的「重新检查」用） */
+  async function checkUpdate(force) {
+    if (!VaultAPI || typeof VaultAPI.checkUpdate !== 'function') {
+      return { ok: false, reason: '当前环境不支持检查更新' };
+    }
+    state.updateChecking = true;
+    emit();
+    try {
+      const res = await VaultAPI.checkUpdate(!!force);
+      state.update = res;
+      return res;
+    } catch (err) {
+      const res = { ok: false, reason: err.message || '检查失败' };
+      state.update = res;
+      return res;
+    } finally {
+      state.updateChecking = false;
+      emit();
+    }
   }
 
   global.Store = {
     state, subscribe, emit,
     CATEGORIES, CATEGORY_ICON, SENTINELS, isSentinel, parseCategory, composeCategory,
-    boot, loadAccounts,
+    boot, loadAccounts, checkUpdate, checkUpdateSoon,
     createAccount, login, lock, deleteAccount, changePassword,
     switchAccount, accountStats,
     saveEntry, deleteEntry, addEntries,
@@ -874,7 +781,7 @@
     saveSettings,
     refreshQuotes, refreshFx, rateToCNY,
     entriesInMonth, sumKind, monthStats, last12Months, groupedByCategory,
-    budgetStatus, assetOverview, seedDemo,
+    budgetStatus, assetOverview,
     vaultInfo: () => ({ count: vaultRecords.length, records: vaultRecords })
   };
 })(window);

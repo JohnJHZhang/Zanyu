@@ -172,9 +172,6 @@
       const name = h('input.input', { type: 'text', placeholder: '例如：我的账本' });
       const pwd1 = h('input.input', { type: 'password', placeholder: '至少 6 位' });
       const pwd2 = h('input.input', { type: 'password', placeholder: '再次输入密码' });
-      // 默认不勾选：新建账户应该是干净的空白账本，
-      // 只有用户主动勾选才会写入示例数据。
-      const demo = h('input', { type: 'checkbox', checked: false, style: { marginRight: '6px' } });
 
       const btn = h('button.btn.btn-primary.btn-block', '创建并进入');
 
@@ -187,7 +184,7 @@
         btn.textContent = '正在加密初始化…';
         btn.disabled = true;
         try {
-          await Store.createAccount(name.value, pwd1.value, demo.checked);
+          await Store.createAccount(name.value, pwd1.value);
         } catch (err) {
           setError(err.message || '创建失败');
           busy = false;
@@ -202,12 +199,8 @@
         h('div.field', h('label', '账户名称'), name),
         h('div.field', h('label', '密码'), pwd1),
         h('div.field', h('label', '确认密码'), pwd2),
-        h('label', {
-          style: {
-            display: 'flex', alignItems: 'center', fontSize: '11.5px',
-            color: 'var(--ink-2)', margin: '12px 0 15px', cursor: 'pointer'
-          }
-        }, demo, '载入示例数据（仅用于体验，可随时删除）'),
+        h('div.hint-box', { style: { margin: '12px 0 15px' } },
+          '新账户是一本空账本。所有数据都用你的密码加密保存在本机，不上传任何服务器。'),
         btn,
         h('div', { style: { marginTop: '12px', textAlign: 'center', fontSize: '11.5px' } },
           h('button', {

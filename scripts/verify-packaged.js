@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const nodeCrypto = require('crypto');
+const { seedTestData } = require('./test-fixtures');
 
 const APP = process.argv[2] || '/tmp/vl-extract';
 const errors = [];
@@ -50,7 +51,13 @@ window.VaultAPI = {
   pickCsv: async () => ({ ok: false, canceled: true }),
   saveText: async () => ({ ok: true }), openExternal: async () => ({ ok: true }),
   showItemInFolder: async () => ({}), readClipboard: async () => '',
-  appInfo: async () => ({ version: PKG_VERSION, platform: 'darwin' })
+  appInfo: async () => ({ version: PKG_VERSION, platform: 'darwin' }),
+  checkUpdate: async () => ({ ok: false, reason: 'offline-test' }),
+  bootReport: async () => ({ from: '', to: '0.0.0-test', changed: false, cache: null, backup: null, health: null }),
+  backupNow: async () => ({ ok: true, name: 'ledger-test', files: ['accounts.json', 'vault.json'] }),
+  listBackups: async () => [],
+  restoreBackup: async () => ({ ok: false, error: 'test' }),
+  purgeCache: async () => ({ ok: true, removed: 0, bytes: 0, failed: [] })
 };
 
 // 按 index.html 里声明的顺序加载（验证打包版脚本清单完整）
@@ -79,7 +86,9 @@ ok('脚本文件全部存在', missing.length === 0, missing.length ? '缺失: '
   ok('全局导出齐全', ['VLCrypto','VLParse','VLCsv','VLStocks','VLDebt','UI','Store'].every(k => window[k]));
   ok('登录页渲染', !!document.querySelector('.auth-card'));
 
-  await window.Store.createAccount('打包验证', 'demo123456', true);
+  await window.Store.createAccount('打包验证', 'demo123456');
+  // 生产版已移除示例数据，这里自行构造数据再验证页面与统计
+  await seedTestData(window);
   await sleep(1100);
 
   ok('进入主界面', !!document.querySelector('.sidebar'));
@@ -97,9 +106,9 @@ ok('脚本文件全部存在', missing.length === 0, missing.length ? '缺失: '
   }
   ok('全部 10 个页面可渲染', rendered === 10, `${rendered}/10`);
 
-  ok('示例流水已载入', window.Store.state.entries.length > 50, 'entries=' + window.Store.state.entries.length);
-  ok('示例持仓已载入', window.Store.state.stocks.length === 3, 'stocks=' + window.Store.state.stocks.length);
-  ok('示例债务已载入', window.Store.state.debts.length === 3, 'debts=' + window.Store.state.debts.length);
+  ok('测试流水可写入', window.Store.state.entries.length > 50, 'entries=' + window.Store.state.entries.length);
+  ok('测试持仓可写入', window.Store.state.stocks.length === 3, 'stocks=' + window.Store.state.stocks.length);
+  ok('测试债务可写入', window.Store.state.debts.length === 3, 'debts=' + window.Store.state.debts.length);
 
   const ov = window.Store.assetOverview();
   ok('净资产可计算', isFinite(ov.netWorth), 'net=' + Math.round(ov.netWorth));
@@ -108,6 +117,12 @@ ok('脚本文件全部存在', missing.length === 0, missing.length ? '缺失: '
   const dump = JSON.stringify(disk.vault);
   ok('密文不含明文分类', !dump.includes('餐饮'));
   ok('密文不含持仓明文', !dump.includes('贵州茅台'));
+
+  // 生产包必须没有任何示例数据入口
+  const src_Demo = fs.existsSync(path.join(APP, 'src', 'store.js'))
+    ? fs.readFileSync(path.join(APP, 'src', 'store.js'), 'utf8') : '';
+  ok('不含示例数据种子函数', !/seedDemo/.test(src_Demo));
+  ok('不含「载入示例数据」入口', !document.body.textContent.includes('载入示例数据'));
 
   const pass = results.filter(r => r.pass).length;
   const fail = results.filter(r => !r.pass);

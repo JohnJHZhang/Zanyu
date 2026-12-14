@@ -44,7 +44,13 @@ window.VaultAPI = {
   pickCsv: async () => ({ ok: false, canceled: true }),
   saveText: async () => ({ ok: true }), openExternal: async () => ({ ok: true }),
   showItemInFolder: async () => ({}), readClipboard: async () => '',
-  appInfo: async () => ({ version: '2.0.2', platform: 'darwin' })
+  appInfo: async () => ({ version: '2.0.2', platform: 'darwin' }),
+  checkUpdate: async () => ({ ok: false, reason: 'test' }),
+  bootReport: async () => ({ from: '', to: '2.0.2', changed: false, cache: null, backup: null, health: null }),
+  backupNow: async () => ({ ok: true, name: 'ledger-test', files: ['accounts.json', 'vault.json'] }),
+  listBackups: async () => [],
+  restoreBackup: async () => ({ ok: false, error: 'test' }),
+  purgeCache: async () => ({ ok: true, removed: 0, bytes: 0, failed: [] })
 };
 
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
@@ -61,7 +67,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const S = window.Store;
 
   /* ---------- 1. 新建账户默认空白 ---------- */
-  await S.createAccount('账户甲', 'pass111111', false);
+  await S.createAccount('账户甲', 'pass111111');
   await sleep(700);
 
   ok('新建账户默认无流水', S.state.entries.length === 0, 'entries=' + S.state.entries.length);
@@ -70,15 +76,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok('新建账户默认无持仓', S.state.stocks.length === 0, 'stocks=' + S.state.stocks.length);
   ok('新建账户落盘为 0 条密文', disk.vault.records.length === 0, 'records=' + disk.vault.records.length);
 
-  /* 注册表单的示例数据勾选框必须默认不勾选 */
+  /* 生产版已移除示例数据功能：注册页不能再有任何示例数据入口 */
   S.lock();
   await sleep(200);
   const regBtn = [...document.querySelectorAll('button')].find(b => /创建新账户/.test(b.textContent));
   if (regBtn) { regBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); await sleep(250); }
   const boxes = [...document.querySelectorAll('.auth-card input[type="checkbox"]')];
-  ok('注册页存在示例数据勾选框', boxes.length === 1);
-  ok('示例数据勾选框默认未勾选', boxes.length === 1 && boxes[0].checked === false,
-    boxes.length ? 'checked=' + boxes[0].checked : '');
+  ok('注册页无示例数据勾选框', boxes.length === 0, 'checkbox=' + boxes.length);
+  ok('注册页无「载入示例数据」文案',
+    !document.querySelector('.auth-card').textContent.includes('载入示例数据'));
 
   /* ---------- 2. 账户甲写入数据 ---------- */
   await S.login(S.state.accounts[0], 'pass111111');
@@ -97,7 +103,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok('账户甲数据已落盘', jiaRecords === 5, 'records=' + jiaRecords);
 
   /* ---------- 3. 创建账户乙（空白） ---------- */
-  await S.createAccount('账户乙', 'pass222222', false);
+  await S.createAccount('账户乙', 'pass222222');
   await sleep(700);
 
   ok('创建乙后切到乙，无流水', S.state.entries.length === 0, 'entries=' + S.state.entries.length);

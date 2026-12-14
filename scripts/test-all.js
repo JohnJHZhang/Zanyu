@@ -8,6 +8,8 @@ const suites = [
   ['引擎：股票盈亏', 't-stocks.js'],
   ['引擎：债务计算', 't-debt.js'],
   ['账户：隔离与切换', 't-accounts.js'],
+  ['维护：缓存与账本', 't-maintenance.js'],
+  ['维护：启动接线', 't-boot.js'],
   ['结构：路由与脚本顺序', 'smoke.js'],
   ['端到端：页面渲染', 'dom-e2e.js'],
   ['端到端：交互流程', 'flow-e2e.js']

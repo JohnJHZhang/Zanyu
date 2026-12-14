@@ -39,7 +39,13 @@ window.VaultAPI = {
   pickCsv: async () => ({ ok: true, name: 'bank.csv', text: CSV_SAMPLE }),
   saveText: async () => ({ ok: true, path: '/m/o.txt' }),
   openExternal: async () => ({ ok: true }), showItemInFolder: async () => ({}),
-  readClipboard: async () => '', appInfo: async () => ({ version: '2.0.0', platform: 'darwin' })
+  readClipboard: async () => '', appInfo: async () => ({ version: '0.0.0-test', platform: 'darwin' }),
+  checkUpdate: async () => ({ ok: false, reason: 'test' }),
+  bootReport: async () => ({ from: '', to: '0.0.0-test', changed: false, cache: null, backup: null, health: null }),
+  backupNow: async () => ({ ok: true, name: 'ledger-test', files: ['accounts.json', 'vault.json'] }),
+  listBackups: async () => [],
+  restoreBackup: async () => ({ ok: false, error: 'test' }),
+  purgeCache: async () => ({ ok: true, removed: 0, bytes: 0, failed: [] })
 };
 
 const CSV_SAMPLE = [
@@ -70,7 +76,7 @@ function click(el) { el.dispatchEvent(new window.MouseEvent('click', { bubbles: 
 (async () => {
   document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true }));
   await sleep(300);
-  await window.Store.createAccount('交互测试', 'demo123456', true);
+  await window.Store.createAccount('交互测试', 'demo123456');
   await sleep(1000);
 
   /* ============ 1. 粘贴识别流程 ============ */

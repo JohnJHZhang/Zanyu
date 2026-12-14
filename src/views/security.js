@@ -85,6 +85,9 @@
       )
     ));
 
+    /* 本机备份 */
+    wrap.appendChild(backupCard());
+
     /* 危险操作 */
     wrap.appendChild(h('div.card', { style: { borderColor: '#f6dde2' } },
       h('div.card-head', { style: { borderBottomColor: '#fae9ec' } },
@@ -112,6 +115,165 @@
         }, value)
       );
     }
+  }
+
+  /* ============ 本机备份 ============ */
+
+  function fmtBytes(n) {
+    const v = Number(n) || 0;
+    if (v < 1024) return v + ' B';
+    if (v < 1048576) return (v / 1024).toFixed(1) + ' KB';
+    return (v / 1048576).toFixed(2) + ' MB';
+  }
+
+  function fmtTime(ms) {
+    if (!ms) return '—';
+    const d = new Date(ms);
+    const p = n => (n < 10 ? '0' + n : String(n));
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} `
+         + `${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  /**
+   * 备份卡片：展示自动快照、手动备份、恢复入口。
+   *
+   * 这些快照都是"加密后的原文件"直接复制，所以恢复时不需要密码，
+   * 恢复后仍用原密码登录 —— 备份不会降低安全性。
+   */
+  function backupCard() {
+    const listEl = h('div', { style: { marginBottom: '14px' } }, h('div.tiny.muted', '正在读取备份…'));
+    const summary = h('span.tiny.muted');
+
+    const refresh = async () => {
+      let list = [];
+      try { list = await VaultAPI.listBackups(); } catch { list = []; }
+      listEl.innerHTML = '';
+
+      if (!list.length) {
+        listEl.appendChild(h('div.tiny.muted', { style: { padding: '10px 0' } },
+          '还没有备份。首次运行或点击下方按钮后会生成。'));
+        summary.textContent = '';
+        return;
+      }
+
+      const latest = list[0];
+      summary.textContent = `共 ${list.length} 份 · 最新 ${fmtTime(latest.mtime)} · ${fmtBytes(latest.bytes)}`;
+
+      const rows = list.slice(0, 6).map(b =>
+        h('div', {
+          style: {
+            display: 'flex', alignItems: 'center', gap: '10px',
+            padding: '8px 10px', borderBottom: '1px solid var(--line)'
+          }
+        },
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('div.mono', { style: { fontSize: '10.5px', wordBreak: 'break-all' } }, b.name),
+            h('div.tiny.muted', fmtTime(b.mtime) + ' · ' + fmtBytes(b.bytes)
+              + ' · ' + b.files.length + ' 个文件')
+          ),
+          h('button.btn.btn-ghost.btn-sm', {
+            onclick: () => restoreFrom(b.name)
+          }, '恢复')
+        )
+      );
+
+      if (list.length > 6) {
+        rows.push(h('div.tiny.muted', { style: { padding: '8px 10px' } },
+          `还有 ${list.length - 6} 份更早的备份未显示`));
+      }
+      rows.forEach(r => listEl.appendChild(r));
+    };
+
+    const doBackup = async (btn) => {
+      btn.disabled = true;
+      const old = btn.textContent;
+      btn.textContent = '备份中…';
+      try {
+        const r = await VaultAPI.backupNow();
+        if (r && r.ok && r.name) UI.toast('已备份到 ' + r.name, 'ok', 3200);
+        else if (r && r.skipped === 'empty') UI.toast('当前还没有数据可备份', 'info', 2600);
+        else UI.toast('备份失败：' + ((r && r.error) || '未知错误'), 'err', 3600);
+      } catch (err) {
+        UI.toast('备份失败：' + err.message, 'err', 3600);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = old;
+        refresh();
+      }
+    };
+
+    const doPurge = async (btn) => {
+      const yes = await UI.confirmBox({
+        title: '清理渲染缓存？',
+        message: '将删除界面缓存（Cache / Code Cache / GPUCache 等），下次启动会重新生成。',
+        detail: '账本数据（accounts.json、vault.json）与 backups 目录不受影响。',
+        okText: '确认清理'
+      });
+      if (!yes) return;
+      btn.disabled = true;
+      try {
+        const r = await VaultAPI.purgeCache();
+        if (r.ok) UI.toast(`已清理 ${r.removed} 项缓存（${fmtBytes(r.bytes)}）`, 'ok', 3200);
+        else UI.toast('部分缓存未能清理：' + (r.failed || []).join('; '), 'warn', 3600);
+      } catch (err) {
+        UI.toast('清理失败：' + err.message, 'err', 3600);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    async function restoreFrom(name) {
+      const yes = await UI.confirmBox({
+        title: '从这个备份恢复账本？',
+        message: `将用「${name}」覆盖当前的 accounts.json 与 vault.json。`,
+        detail: '当前账本会先自动另存一份再覆盖，所以选错了还能退回来。恢复后需要重新登录。',
+        okText: '确认恢复'
+      });
+      if (!yes) return;
+      try {
+        const r = await VaultAPI.restoreBackup(name);
+        if (r && r.ok) {
+          UI.toast(`已恢复 ${r.restored.join('、')}，正在重新加载…`, 'ok', 3000);
+          setTimeout(() => location.reload(), 1200);
+        } else {
+          const why = (r && r.failed && r.failed.map(f => f.file + '：' + f.reason).join('；'))
+                   || (r && r.error) || '未知错误';
+          UI.toast('恢复失败：' + why, 'err', 4200);
+        }
+      } catch (err) {
+        UI.toast('恢复失败：' + err.message, 'err', 4200);
+      }
+    }
+
+    const backupBtn = h('button.btn.btn-ghost.btn-sm', { onclick: () => doBackup(backupBtn) }, '立即备份');
+    const purgeBtn = h('button.btn.btn-ghost.btn-sm', { onclick: () => doPurge(purgeBtn) }, '清理缓存');
+    const showDirBtn = h('button.btn.btn-ghost.btn-sm', {
+      onclick: async () => {
+        try {
+          const p = await VaultAPI.vaultPath();
+          await VaultAPI.showItemInFolder(p.dir);
+        } catch { /* 忽略 */ }
+      }
+    }, '在访达中显示');
+
+    refresh();
+
+    return h('div.card',
+      h('div.card-head',
+        h('h3', '本机备份'),
+        h('div.actions', summary)
+      ),
+      h('div', { style: { padding: '18px' } },
+        h('div.hint-box', { style: { marginTop: 0, marginBottom: '14px' } },
+          '每次启动、升级和正常退出时，应用会自动把账本复制到 backups 目录（最多保留 40 份）。' +
+          '如果某次覆盖安装后账本损坏或丢失，启动时会自动从最近一份可用备份恢复。' +
+          '备份内容是加密后的原文件，不降低安全性。'),
+        h('div', {
+          style: { display: 'flex', gap: '9px', flexWrap: 'wrap', marginBottom: '14px' }
+        }, backupBtn, purgeBtn, showDirBtn),
+        listEl
+      )
+    );
   }
 
   /* ============ 修改密码 ============ */
