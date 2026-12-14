@@ -63,7 +63,7 @@
     route: 'dashboard',
     month: '',              // 当前查看月份 YYYY-MM
     search: '',
-    appInfo: { version: '3.2.0', platform: 'darwin' },
+    appInfo: { version: '3.2.1', platform: 'darwin' },
     update: null,           // { ok, current, latest, newer, url, notes, ... }
     updateChecking: false
   };

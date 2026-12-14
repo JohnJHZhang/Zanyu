@@ -212,16 +212,20 @@ console.log('\n【7】版本变更维护');
   w(path.join(dir, 'vault.json'), VAULT);
   w(path.join(dir, 'Cache', 'x'), 'c'.repeat(2000));
 
-  // 首次运行：没有版本戳，不该清缓存
+  // 先建立"上次跑的是 3.2.0"的基线（真正的全新安装见【9】）
+  // 这里有缓存但没版本戳，按修复后的判据会被当作旧版本遗留 → 清理一次
   const first = M.runVersionMaintenance(dir, '3.2.0');
-  ok('首次运行 changed=false', first.changed === false, JSON.stringify({ from: first.from }));
-  ok('首次运行不清缓存', fs.existsSync(path.join(dir, 'Cache')));
-  ok('首次运行写入版本戳', M.readLastVersion(dir) === '3.2.0');
-  ok('首次运行已留底备份', M.listBackups(dir).length >= 1);
+  ok('基线运行写入版本戳', M.readLastVersion(dir) === '3.2.0');
+  ok('基线运行已留底备份', M.listBackups(dir).length >= 1);
+  ok('基线运行清掉了遗留缓存', !fs.existsSync(path.join(dir, 'Cache')),
+    'reason=' + first.reason);
+  ok('基线原因标记', first.reason === 'no-stamp-with-leftover-cache', first.reason);
 
   // 同版本再启动：什么也不做
   const again = M.runVersionMaintenance(dir, '3.2.0');
   ok('同版本不重复备份', again.backup === null, JSON.stringify(again.backup));
+  ok('同版本 reason=same-version', again.reason === 'same-version', again.reason);
+  ok('同版本不清缓存', again.cache === null);
 
   // 升级：清缓存 + 按旧版本号留一份备份
   w(path.join(dir, 'Cache', 'y'), 'd'.repeat(2000));
@@ -234,6 +238,65 @@ console.log('\n【7】版本变更维护');
   ok('升级后账本完好',
     fs.readFileSync(path.join(dir, 'vault.json'), 'utf8') === VAULT);
 
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/* ============ 8. 从「没有版本戳的旧版本」升级（回归） ============ */
+console.log('\n【8】无障碍升级：旧版本没有版本戳');
+{
+  /*
+   * 3.1.0 及更早的版本不写 .last-version。
+   * 用户从 3.1.0 覆盖安装到新版本时，磁盘上完全没有版本戳，
+   * 但缓存目录一应俱全 —— 这是真实用户唯一会经历的那次覆盖安装。
+   * 早期实现因 prev 为空而判定 changed=false，导致缓存永远不清。
+   */
+  const dir = tmpdir('legacy-up');
+  w(path.join(dir, 'accounts.json'), ACCOUNTS);
+  w(path.join(dir, 'vault.json'), VAULT);
+  w(path.join(dir, 'Cache', 'data_0'), 'c'.repeat(5000));
+  w(path.join(dir, 'Code Cache', 'js', '001'), 'd'.repeat(3000));
+  w(path.join(dir, 'GPUCache', 'blob'), 'e'.repeat(2000));
+  // 故意不写 .last-version
+
+  ok('确实没有版本戳', M.readLastVersion(dir) === '');
+  ok('检测到旧缓存存在', M.hasRenderCache(dir) === true);
+
+  const r = M.runVersionMaintenance(dir, '3.3.0');
+  ok('判为需要维护', r.changed === true, 'reason=' + r.reason);
+  ok('原因标记为「无版本戳但有残留缓存」',
+    r.reason === 'no-stamp-with-leftover-cache', r.reason);
+  ok('缓存被清空', !fs.existsSync(path.join(dir, 'Cache')), JSON.stringify(r.cache));
+  ok('Code Cache 被清空', !fs.existsSync(path.join(dir, 'Code Cache')));
+  ok('GPUCache 被清空', !fs.existsSync(path.join(dir, 'GPUCache')));
+  ok('清理数量正确', r.cache && r.cache.removed === 3, r.cache && 'removed=' + r.cache.removed);
+  ok('账本完好',
+    fs.readFileSync(path.join(dir, 'vault.json'), 'utf8') === VAULT);
+  ok('备份以 previous 命名（无旧版本号可用）',
+    !!(r.backup && /previous$/.test(path.basename(r.backup.dir))),
+    r.backup && path.basename(r.backup.dir));
+  ok('版本戳已补写', M.readLastVersion(dir) === '3.3.0');
+
+  // 同版本第二次启动：不该再清
+  w(path.join(dir, 'Cache', 'new'), 'x'.repeat(1000));
+  const r2 = M.runVersionMaintenance(dir, '3.3.0');
+  ok('同版本不重复清理', r2.cache === null && r2.reason === 'same-version', r2.reason);
+  ok('同版本时缓存保留', fs.existsSync(path.join(dir, 'Cache')));
+
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/* ============ 9. 全新安装不该清理 ============ */
+console.log('\n【9】全新安装');
+{
+  const dir = tmpdir('fresh');
+  // 空目录：没有账本、没有缓存、没有版本戳
+  ok('无缓存可清', M.hasRenderCache(dir) === false);
+  const r = M.runVersionMaintenance(dir, '3.3.0');
+  ok('全新安装不清缓存', r.cache === null, r.reason);
+  ok('原因标记为全新安装', r.reason === 'fresh-install', r.reason);
+  ok('全新安装不产生空备份', r.backup === null || r.backup.skipped === 'empty',
+    JSON.stringify(r.backup));
+  ok('写入版本戳', M.readLastVersion(dir) === '3.3.0');
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

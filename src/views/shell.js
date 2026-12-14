@@ -500,5 +500,5 @@
   const VIEWS = {};
   function register(route, view) { VIEWS[route] = view; }
 
-  global.Shell = { render, register, AUTHOR, AVATAR_COLORS };
+  global.Shell = { render, register, AUTHOR, AVATAR_COLORS, openUpdatePanel, versionRow };
 })(window);

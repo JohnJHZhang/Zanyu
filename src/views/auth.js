@@ -10,9 +10,55 @@
     site: 'https://johnjhzhang.com'
   };
 
+  /**
+   * 版本号行：`©JohnJHZhang · v3.2.0`，有新版本时后面跟一枚小标。
+   * 单独成函数，是为了让「原地刷新」能只重建这一块。
+   */
+  function versionLine(st) {
+    return h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+      '©JohnJHZhang · v' + st.appInfo.version,
+      updateBadge(st)
+    );
+  }
+
+  /**
+   * 登录页的更新提示。
+   *
+   * 侧边栏的徽标只在登录后才存在，但更新检查在启动时就跑了——
+   * 如果用户停在登录页，那份结果就永远没人看见。
+   * 这里在版本号后面补一枚同样的小标，让提醒在登录前后都能被看到。
+   */
+  function updateBadge(st) {
+    const up = st.update;
+    if (!up || !up.ok || !up.newer) return null;
+    return h('button.update-badge', {
+      title: `发现新版本 ${up.latest}，点击查看`,
+      onclick: () => Shell.openUpdatePanel()
+    },
+      h('span.update-dot'),
+      h('span', up.latest)
+    );
+  }
+
   function render() {
     const st = Store.state;
     const root = document.getElementById('root');
+
+    /*
+     * 原地刷新。
+     *
+     * 更新检查在启动后 1.5 秒才返回，若此时用户已经在输入密码，
+     * 整页重建会把输入框清空 —— 一个纯后台动作不该毁掉用户的输入。
+     * 因此页面已在时只更新版本号那一小块（徽标可能刚刚出现），
+     * 其余节点一律不动。
+     */
+    const existing = root.querySelector('.auth-version-slot');
+    if (existing) {
+      UI.clear(existing);
+      existing.appendChild(versionLine(st));
+      return;
+    }
+
     UI.clear(root);
 
     let mode = 'login';   // login | register
@@ -61,7 +107,9 @@
             fontSize: '10.5px', color: 'var(--ink-4)', flexWrap: 'wrap', gap: '8px'
           }
         },
-          h('span', '©JohnJHZhang · v' + st.appInfo.version),
+        h('div.auth-version-slot', { style: { display: 'contents' } },
+          versionLine(st)
+        ),
           h('span', { style: { display: 'flex', gap: '10px' } },
             h('a', {
               href: AUTHORS.github, target: '_blank',

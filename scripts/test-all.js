@@ -10,6 +10,8 @@ const suites = [
   ['账户：隔离与切换', 't-accounts.js'],
   ['维护：缓存与账本', 't-maintenance.js'],
   ['维护：启动接线', 't-boot.js'],
+  ['维护：升级场景演练', 't-upgrade-scenario.js'],
+  ['更新：版本比较与产物挑选', 't-update.js'],
   ['结构：路由与脚本顺序', 'smoke.js'],
   ['端到端：页面渲染', 'dom-e2e.js'],
   ['端到端：交互流程', 'flow-e2e.js']

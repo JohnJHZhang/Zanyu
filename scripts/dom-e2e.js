@@ -207,6 +207,39 @@ function ok(name, cond, detail) {
   await new Promise(r => setTimeout(r, 200));
   ok('锁定后回到登录页', !!document.querySelector('.auth-card'));
 
+  // 登录页也要能看到更新提醒（侧边栏徽标在未登录时并不存在）
+  {
+    g.Store.state.update = {
+      ok: true, current: '0.0.0-test', latest: '9.9.9', newer: true,
+      url: 'https://example.test', notes: '测试说明', downloadUrl: 'https://example.test/a.dmg'
+    };
+    g.Store.emit();
+    await new Promise(r => setTimeout(r, 200));
+
+    const authCard = document.querySelector('.auth-card');
+    ok('登录页显示更新徽标', !!authCard.querySelector('.update-badge'),
+      'badge=' + !!authCard.querySelector('.update-badge'));
+    ok('登录页徽标标出新版本号',
+      authCard.textContent.includes('9.9.9'), authCard.textContent.slice(-60));
+
+    // 原地刷新不该清空已输入的密码
+    const pwdInput = authCard.querySelector('input[type="password"]');
+    pwdInput.value = '正在输入的密码';
+    g.Store.state.update = { ...g.Store.state.update, latest: '9.9.9', notes: '变更' };
+    g.Store.emit();
+    await new Promise(r => setTimeout(r, 200));
+    const pwdAfter = document.querySelector('.auth-card input[type="password"]');
+    ok('更新返回时不覆盖正在输入的密码', pwdAfter.value === '正在输入的密码',
+      JSON.stringify(pwdAfter.value));
+
+    // 清掉，避免影响后续登录
+    g.Store.state.update = null;
+    g.Store.emit();
+    await new Promise(r => setTimeout(r, 150));
+    const cleared = document.querySelector('.auth-card');
+    ok('无新版时登录页不显示徽标', !cleared.querySelector('.update-badge'));
+  }
+
   const acct = g.Store.state.accounts[0];
   let loginErr = null;
   try { await g.Store.login(acct, pwd); } catch (e) { loginErr = e.message; }

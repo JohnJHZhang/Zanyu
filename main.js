@@ -434,18 +434,45 @@ function compareVersion(a, b) {
   return 0;
 }
 
-/** 从 release 里挑出与当前平台匹配的下载包 */
-function pickAsset(assets, platform) {
+/**
+ * 从 release 里挑出与当前平台**和芯片架构**匹配的下载包。
+ *
+ * 早前的实现只看平台、不看架构，于是 Intel Mac 也会被引导去下 arm64 的 dmg ——
+ * 那包装上去要么直接跑不起来，要么被系统套一层 Rosetta 转译。
+ * 这里把 arch 一并纳入判断：
+ *   - arm64 机器优先 arm64 包，其次才退回通用/未知架构的包
+ *   - x64 机器优先 x64（或未标注架构，通常即 x64）包，绝不下 arm64 包
+ */
+function pickAsset(assets, platform, arch) {
   const list = Array.isArray(assets) ? assets : [];
+  const isArm = /arm64|aarch64/i.test(String(arch || ''));
+  const isX64 = /x64|x86_64|amd64/i.test(String(arch || ''));
+
+  const nameHasArm = n => /arm64|aarch64/i.test(n);
+  const nameHasX64 = n => /x64|x86_64|amd64|intel/i.test(n);
+  const nameHasArch = n => nameHasArm(n) || nameHasX64(n);
+
   if (platform === 'darwin') {
-    // 优先 Apple Silicon 的 dmg，其次通用 dmg
-    return list.find(a => /\.dmg$/i.test(a.name) && /amd64|x64/i.test(a.name) === false && /arm64|aarch64/i.test(a.name))
-        || list.find(a => /\.dmg$/i.test(a.name))
-        || null;
+    const dmg = list.filter(a => /\.dmg$/i.test(a.name));
+    if (isArm) {
+      return dmg.find(a => nameHasArm(a.name))
+          || dmg.find(a => !nameHasArch(a.name))    // 未标注架构 → 视作通用包
+          || dmg[0] || null;
+    }
+    if (isX64) {
+      // 明确标了 arm64 的一律排除；优先标注 x64 的，其次未标注的
+      const pool = dmg.filter(a => !nameHasArm(a.name));
+      return pool.find(a => nameHasX64(a.name)) || pool[0] || null;
+    }
+    return dmg[0] || null;
   }
+
   if (platform === 'win32') {
-    return list.find(a => /\.exe$/i.test(a.name)) || list.find(a => /\.zip$/i.test(a.name)) || null;
+    const pick = re => list.find(a => re.test(a.name));
+    if (isArm) return pick(/\.exe$/i) || pick(/\.zip$/i) || null;
+    return pick(/\.exe$/i) || pick(/\.zip$/i) || null;
   }
+
   return null;
 }
 
@@ -486,7 +513,7 @@ async function checkUpdate(force) {
 
     const latest = String(j.tag_name).replace(/^v/i, '');
     const newer = compareVersion(latest, current) > 0;
-    const asset = pickAsset(j.assets, process.platform);
+    const asset = pickAsset(j.assets, process.platform, process.arch);
 
     const data = {
       ok: true,
