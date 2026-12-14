@@ -63,7 +63,7 @@
     route: 'dashboard',
     month: '',              // 当前查看月份 YYYY-MM
     search: '',
-    appInfo: { version: '3.0.0', platform: 'darwin' }
+    appInfo: { version: '3.1.0', platform: 'darwin' }
   };
 
   let vaultRecords = [];    // [{ id, acct, cipher }]

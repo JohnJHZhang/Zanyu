@@ -23,22 +23,20 @@
  * ========================================================================= */
 'use strict';
 
-const { execFileSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-function run(cmd, args, opts = {}) {
-  return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
-}
-
 function tryRun(cmd, args) {
-  try {
-    return { ok: true, out: run(cmd, args), err: '' };
-  } catch (err) {
-    // codesign 系列命令即使「成功解析」也会把信息写进 stderr，
-    // 所以这里把两路输出都保留，交给调用方自己判断。
-    return { ok: false, out: err.stdout || '', err: err.stderr || '' };
-  }
+  // 用 spawnSync 而不是 execFileSync：后者在命令成功时只返回 stdout，
+  // 而 codesign -dv 偏偏把 Identifier / CodeDirectory 写到 stderr。
+  // 只读 stdout 会一直打印 "Identifier=?"，看起来像签名失败。
+  const r = spawnSync(cmd, args, { encoding: 'utf8' });
+  return {
+    ok: r.status === 0,
+    out: r.stdout || '',
+    err: r.stderr || ''
+  };
 }
 
 /** 递归收集需要单独签名的 Mach-O 产物（框架、dylib、Helper、可执行文件） */

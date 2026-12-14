@@ -1,18 +1,56 @@
-# 攒余 · Zanyu 3.0.0 · 本地加密记账与投资资产管理
+# 攒余 · Zanyu 3.1.0 · 本地加密记账与投资资产管理
 
 > 攒，是把零散的收支收拢起来；余，是收拢之后真正留下的那部分。
 
 跨平台（macOS / Windows）本地优先记账客户端。业务数据全部以 **AES-256-GCM** 加密后落盘，
 密码经 **PBKDF2-HMAC-SHA512（210,000 次迭代）** 派生密钥，口令与明文永不写盘。
 
-作者：©JohnJHZhang ｜ 版本：**3.0.0** ｜ 许可：MIT
+作者：©JohnJHZhang ｜ 版本：**3.1.0** ｜ 许可：MIT
 
-- GitHub：https://github.com/JohnJHZhang
+- GitHub：https://github.com/JohnJHZhang/Zanyu
 - 个人网站：https://johnjhzhang.com
 
 ---
 
-## 一、3.0.0 更新要点
+## 一、3.1.0 更新要点
+
+**更换应用图标。**
+
+新图标是一只**碗**：上面一点金色的圆，下面一只张着口的碗，碗里盛着金黄的一半。
+这正是「攒余」两个字的画面——攒下来的东西被好好盛住，看得见余量。
+
+| 元素 | 颜色 | 含义 |
+| --- | --- | --- |
+| 底色 | `#202A24` 深墨绿 | 稳重、耐看，长时间盯着不刺眼 |
+| 轮廓 | `#F3EDE1` 奶油白 | 碗壁，与深底形成柔和高对比 |
+| 点 + 碗内 | `#E0B452` 金色 | 攒下的那部分余量 |
+
+### 各平台图标处理
+
+源图是带白底的平面稿。直接使用会在 Dock 和任务栏里露出一圈白边，因此做了分平台处理：
+
+- **去白底**：白色不是整块矩形，而是从四边向内 flood fill 判定的「外部白」，
+  只清理真正位于图标外面的白，不误伤图形内部
+- **边缘去污**：圆角处抗锯齿像素原本混了白底，视觉上会有一圈浅色毛边。
+  做法是把半透明像素的 RGB 向邻近主体像素取值，迭代至收敛
+- **macOS**：按 Apple 图标网格放进 1024×1024 画布，内容区 824px（留白约 10%）。
+  不这么做，图标在 Dock 里会显得比其他 App 大一圈
+- **Windows**：满画布无留白，生成 16/24/32/48/64/128/256 七个尺寸的多层 `.ico`
+- **界面内**：侧边栏与登录页的品牌标记改为直接显示图标本身，不再用「攒」字配蓝底渐变
+
+### 兼容性
+
+无。仅图标资源与样式改动，不涉及数据格式、密钥或存储路径，从 3.0.0 升级无需任何处理。
+
+### 其他修复
+
+- 修掉签名日志里 `Identifier=?` 的误报。根因是 `execFileSync` 在命令成功时只返回 stdout，
+  而 `codesign -dv` 把 Identifier 写在 stderr。改用 `spawnSync` 后两路都能读到，
+  日志现在正确显示 `Identifier=com.johnjhzhang.zanyu` 与 `flags=0x2(adhoc)`
+
+---
+
+## 一之二、3.0.0 更新要点
 
 **正式更名为「攒余 · Zanyu」。**
 
@@ -75,7 +113,7 @@ Electron 的 `userData` 目录名取自 `package.json` 的 `name`。改名为 `z
 
 ---
 
-## 二、2.0.0 以来的能力
+## 一之三、2.0.0 以来的能力
 
 2.0.0 相比 1.0.0（原生 SwiftUI / 仅 macOS）是**架构级重写**：改用 Electron，
 一套代码同时产出 macOS 与 Windows 客户端，并新增股票投资管理、CSV 导入、粘贴识别、实时汇率四个模块。
@@ -93,7 +131,7 @@ Electron 的 `userData` 目录名取自 `package.json` 的 `name`。改名为 `z
 
 ### 架构
 
-| 项目 | 1.0.0 | 3.0.0 |
+| 项目 | 1.0.0 | 3.1.0 |
 | --- | --- | --- |
 | 技术栈 | SwiftUI（原生） | Electron 31 + 原生 JS（无框架） |
 | 平台 | 仅 macOS | macOS（arm64 / x64）+ Windows（x64） |
@@ -229,7 +267,7 @@ Electron 的 `userData` 目录名取自 `package.json` 的 `name`。改名为 `z
 
 ## 七、数据位置
 
-| 平台 | 路径（3.0.0） | 旧版本路径（自动迁移） |
+| 平台 | 路径 | 旧版本路径（自动迁移） |
 | --- | --- | --- |
 | macOS | `~/Library/Application Support/Zanyu/` | `~/Library/Application Support/VaultLedger/` |
 | Windows | `%APPDATA%\Zanyu\` | `%APPDATA%\VaultLedger\` |
@@ -290,7 +328,7 @@ Electron 的 `userData` 目录名取自 `package.json` 的 `name`。改名为 `z
 
 ### macOS
 
-下载 `Zanyu-3.0.0-arm64.dmg`（Apple Silicon）或 `Zanyu-3.0.0.dmg`（Intel），
+下载 `Zanyu-3.1.0-arm64.dmg`（Apple Silicon）或 `Zanyu-3.1.0.dmg`（Intel），
 双击挂载后把 Zanyu 拖入「应用程序」。
 
 应用采用 **ad-hoc 深度重签名**。打包流程会在塞入 `app.asar`、图标等内容后
@@ -306,16 +344,16 @@ Electron 的 `userData` 目录名取自 `package.json` 的 `name`。改名为 `z
 xattr -dr com.apple.quarantine /Applications/Zanyu.app
 ```
 
-> 从 2.x 升级：直接安装 3.0.0 即可，**不要先删旧版**——旧版的数据目录需要被
-> 3.0.0 首次启动时读取并迁移。确认新版本里账本完整之后，再删掉 `/Applications`
+> 从 2.x 升级：直接安装 3.1.0 即可，**不要先删旧版**——旧版的数据目录需要被
+> 新版首次启动时读取并迁移。确认新版本里账本完整之后，再删掉 `/Applications`
 > 里的旧 VaultLedger.app。
 
 ### Windows
 
-运行 `Zanyu-3.0.0-win-x64.exe`，可选安装目录，自动创建桌面与开始菜单快捷方式。
+运行 `Zanyu-3.1.0-win-x64.exe`，可选安装目录，自动创建桌面与开始菜单快捷方式。
 若 SmartScreen 拦截，点击「更多信息 → 仍要运行」。
 
-> 从 2.x 升级同理：先安装 3.0.0 并确认数据已迁移，再卸载旧版。
+> 从 2.x 升级同理：先安装 3.1.0 并确认数据已迁移，再卸载旧版。
 
 ### 校验安装包完整性
 
@@ -406,11 +444,18 @@ node scripts/verify-packaged.js /tmp/verify-zanyu/extracted   # 打包产物验�
 ## 十一、源码结构
 
 ```
-main.js                 Electron 主进程：窗口、IPC、行情/汇率抓取、文件读写
+main.js                 Electron 主进程：窗口、IPC、行情/汇率抓取、文件读写、旧数据迁移
 preload.js              contextBridge 白名单 API（无 Node 暴露给渲染层）
 index.html              页面骨架与脚本加载顺序
 
+assets/
+  icon.icns             macOS 图标（按 Apple 网格留白）
+  icon.ico              Windows 图标（七种尺寸多层）
+  icon.png              1024×1024，用于窗口图标与文档
+  entitlements.mac.plist  ad-hoc 签名所需权限（JIT、未签名可执行内存等）
+
 src/
+  logo-mark.png         界面内品牌标记（侧边栏与登录页共用）
   crypto.js             PBKDF2 派生 + AES-256-GCM 加解密 + 校验块 + 指纹
   parse.js              粘贴文本智能拆分
   csv.js                CSV 嗅探、表头语义映射、金额清洗

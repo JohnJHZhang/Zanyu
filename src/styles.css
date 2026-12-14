@@ -111,13 +111,13 @@ button { cursor: pointer; border: none; background: none; }
 .logo-mark {
   width: 44px; height: 44px;
   border-radius: 12px;
-  background: linear-gradient(145deg, #4a8ae4, #1f5eb5);
+  /* 图标本身已是圆角方图，直接作为背景图铺满，不再叠加渐变与文字 */
+  background-image: url("logo-mark.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
   display: flex; align-items: center; justify-content: center;
-  color: #fff;
-  font-weight: 700;
-  font-size: 19px;
-  letter-spacing: -.5px;
-  box-shadow: 0 4px 12px rgba(47, 116, 208, .3);
+  box-shadow: 0 3px 10px rgba(20, 30, 25, .28);
   flex-shrink: 0;
 }
 
