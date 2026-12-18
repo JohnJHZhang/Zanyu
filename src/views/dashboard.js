@@ -65,7 +65,126 @@
       style: { display: 'grid', gridTemplateColumns: 'minmax(0,1.72fr) minmax(0,1fr)', gap: '14px' }
     }, recentCard(), sideCards()));
 
+    /* ---- 第五排：工资条 / 五险一金 统计 ---- */
+    wrap.appendChild(payrollCard());
+
     return wrap;
+  }
+
+  /* ---------------- 工资条 / 五险一金 ---------------- */
+
+  function payrollCard() {
+    const sum = Store.payrollSummary();
+    const head = h('div.card-head',
+      h('h3', '工资与五险一金'),
+      h('div.actions',
+        h('button.btn.btn-ghost.btn-sm', {
+          onclick: () => { Store.state.route = 'payslip'; Store.emit(); }
+        }, '管理工资条')
+      )
+    );
+
+    if (!sum.count && !sum.socialSeries.length) {
+      return h('div.card', head,
+        h('div.empty', { style: { padding: '25px 18px' } },
+          h('div.big', '✦'),
+          h('p', '还没有工资条或五险一金记录。导入一张工资条后，这里会显示最近实发、到手率与每月缴费情况。'),
+          h('button.btn.btn-primary.btn-sm.mt-8', {
+            onclick: () => { Store.state.route = 'payslip'; Store.emit(); }
+          }, '去录入')
+        )
+      );
+    }
+
+    const latest = sum.latest;
+    const bars = buildPayrollBars(Store.state.payslips || []);
+
+    const topStats = h('div', {
+      style: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px' }
+    },
+      assetStat('最近实发', latest ? money(latest.net) : '—', 'var(--ok)'),
+      assetStat('最近应发', latest ? money(latest.gross) : '—', 'var(--ink)'),
+      assetStat('到手率', latest && latest.gross > 0
+        ? (latest.net / latest.gross * 100).toFixed(1) + '%' : '—', 'var(--brand)'),
+      assetStat('个人月缴五险一金', sum.socialSeries.length ? money(sum.socialAvgPersonal) : '—', 'var(--warn)')
+    );
+
+    const detailRows = [];
+    if (latest) {
+      detailRows.push(infoLine('最近工资月份', VLPayroll.monthLabel(latest.month) +
+        (latest.company ? ' · ' + latest.company : '')));
+    }
+    if (sum.socialSeries.length) {
+      detailRows.push(infoLine('最近缴费基数', (() => {
+        const c = (Store.state.contributions || []).slice().sort((a, b) => String(b.month).localeCompare(String(a.month)))[0];
+        return c && c.base > 0 ? money(c.base) : '—';
+      })()));
+      detailRows.push(infoLine('单位月缴（估算）', money(sum.socialAvgCompany)));
+    }
+    if (sum.count > 1) {
+      detailRows.push(infoLine(`近 ${sum.months} 个月合计`, `应发 ${money(sum.totalGross)} · 实发 ${money(sum.totalNet)}`));
+      detailRows.push(infoLine(`近 ${sum.months} 个月个税`, money(sum.totalTax)));
+    }
+
+    return h('div.card', head,
+      h('div', { style: { padding: '14px 18px 16px' } },
+        topStats,
+        bars ? h('div', { style: { marginTop: '14px', paddingTop: '12px', borderTop: '1px dashed var(--line)' } },
+          h('div', {
+            style: { display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: 'var(--ink-4)', marginBottom: '7px' }
+          },
+            h('span', '近 ' + Math.min(12, (Store.state.payslips || []).length) + ' 个月应发 / 实发'),
+            h('span', '柱体：上段为个人扣款，下段为实发')
+          ),
+          bars
+        ) : null,
+        detailRows.length ? h('div', {
+          style: {
+            marginTop: '12px', paddingTop: '10px', borderTop: '1px dashed var(--line)',
+            display: 'flex', gap: '22px', flexWrap: 'wrap', fontSize: '10.5px', color: 'var(--ink-3)'
+          }
+        }, ...detailRows) : null
+      )
+    );
+  }
+
+  /** 近 12 个月工资柱状图：每根柱子 = 应发（上段扣款 + 下段实发） */
+  function buildPayrollBars(payslips) {
+    if (!Array.isArray(payslips) || !payslips.length) return null;
+    const series = payslips.slice()
+      .map(p => {
+        const t = VLPayroll.totals(p);
+        return { month: p.month, gross: t.gross, net: t.net, deductions: Math.max(0, t.gross - t.net) };
+      })
+      .sort((a, b) => String(a.month).localeCompare(String(b.month)))
+      .slice(-12);
+    const max = Math.max(1, ...series.map(x => x.gross));
+    return h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: '6px', height: '124px' } },
+      ...series.map(x => {
+        const netH = Math.max(3, x.net / max * 92);
+        const dedH = x.deductions > 0 ? Math.max(2, x.deductions / max * 92) : 0;
+        return h('div', {
+          title: `${VLPayroll.monthLabel(x.month)} 应发 ${money(x.gross)} · 实发 ${money(x.net)}`,
+          style: { flex: 1, minWidth: '22px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }
+        },
+          h('div', {
+            style: { width: '100%', maxWidth: '26px', height: (netH + dedH) + 'px', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }
+          },
+            h('div', { style: { height: dedH + 'px', background: '#d8e4f6', borderRadius: '3px 3px 0 0' } }),
+            h('div', { style: { height: netH + 'px', background: 'var(--brand)', borderRadius: dedH ? '0 0 3px 3px' : '3px' } })
+          ),
+          h('div', { style: { fontSize: '9px', color: 'var(--ink-4)', whiteSpace: 'nowrap' } },
+            String(x.month || '').slice(5).replace(/^0/, '') + '月')
+        );
+      })
+    );
+  }
+
+  function infoLine(label, value) {
+    return h('div',
+      h('span', { style: { color: 'var(--ink-4)' } }, label + ' '),
+      h('span', { style: { color: 'var(--ink-2)', fontWeight: '600', fontVariantNumeric: 'tabular-nums' } }, value)
+    );
   }
 
   /* ---------------- KPI ---------------- */

@@ -53,6 +53,8 @@
     budgets: [],
     debts: [],
     stocks: [],
+    payslips: [],           // 工资条
+    contributions: [],      // 五险一金缴纳明细
     settings: {},
     quotes: {},             // { [stockId]: {price, prevClose, currency, name, time, source} }
     quotesAt: 0,
@@ -63,7 +65,7 @@
     route: 'dashboard',
     month: '',              // 当前查看月份 YYYY-MM
     search: '',
-    appInfo: { version: '3.2.2', platform: 'darwin' },
+    appInfo: { version: '3.3.0', platform: 'darwin' },
     update: null,           // { ok, current, latest, newer, url, notes, ... }
     updateChecking: false
   };
@@ -193,6 +195,8 @@
     state.budgets = [];
     state.debts = [];
     state.stocks = [];
+    state.payslips = [];
+    state.contributions = [];
     state.settings = defaultSettings();
     state.quotes = {};
     rowMap = {};
@@ -230,6 +234,8 @@
     else if (p.kind === 'budget' && p.budget) state.budgets.push(p.budget);
     else if (p.kind === 'debt' && p.debt) state.debts.push(p.debt);
     else if (p.kind === 'stock' && p.stock) state.stocks.push(p.stock);
+    else if (p.kind === 'payslip' && p.payslip) state.payslips.push(p.payslip);
+    else if (p.kind === 'contribution' && p.contribution) state.contributions.push(p.contribution);
     else if (p.kind === 'settings' && p.settings) {
       state.settings = Object.assign(defaultSettings(), p.settings);
     }
@@ -298,6 +304,8 @@
     state.budgets = [];
     state.debts = [];
     state.stocks = [];
+    state.payslips = [];
+    state.contributions = [];
     state.settings = defaultSettings();
     state.quotes = {};
     vaultRecords = [];
@@ -377,6 +385,7 @@
     state.budgets.sort((a, b) => (a.scope === 'total' ? 0 : 1) - (b.scope === 'total' ? 0 : 1));
     state.debts.sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)));
     state.stocks.sort((a, b) => String(a.code).localeCompare(String(b.code)));
+    if (typeof sortPayroll === 'function') sortPayroll();
   }
 
   /* ================= 流水 ================= */
@@ -476,13 +485,6 @@
     return s;
   }
 
-  async function deleteStock(id) {
-    await dropRecord(id);
-    state.stocks = state.stocks.filter(x => x.id !== id);
-    delete state.quotes[id];
-    emit();
-  }
-
   async function addTrade(stockId, trade) {
     const s = state.stocks.find(x => x.id === stockId);
     if (!s) throw new Error('未找到该持仓');
@@ -497,6 +499,175 @@
     if (!s) return;
     s.trades = (s.trades || []).filter(t => t.id !== tradeId);
     await saveStock(s);
+  }
+
+  async function deleteStock(id) {
+    await dropRecord(id);
+    state.stocks = state.stocks.filter(x => x.id !== id);
+    delete state.quotes[id];
+    emit();
+  }
+
+  /* ================= 工资条 / 五险一金 ================= */
+
+  /**
+   * 工资条去重键：同月份 + 同公司 + 同应发合计。
+   * 同一个月发两次（补发、年终奖）时，应发合计一般不同，所以不会误判。
+   */
+  function payslipKey(p) {
+    const q = p || {};
+    return [String(q.month || ''), String(q.company || '').trim().toLowerCase(),
+            (Number(q.gross) || 0).toFixed(2)].join('|');
+  }
+
+  function contributionKey(c) {
+    const q = c || {};
+    return [String(q.month || ''), String(q.city || '').trim().toLowerCase()].join('|');
+  }
+
+  async function savePayslip(payslip, opt) {
+    const o = opt || {};
+    const p = Object.assign({}, payslip);
+    if (!p.id) p.id = UI.uid();
+    if (!p.createdAt) p.createdAt = Date.now();
+    p.updatedAt = Date.now();
+    if (!p.source) p.source = 'manual';
+    if (!Array.isArray(p.items)) p.items = [];
+    if (!Array.isArray(p.social)) p.social = [];
+    if (!Array.isArray(p.adjustments)) p.adjustments = [];
+
+    // 同月重复：默认合并覆盖（先删旧记录再写新记录），避免两份相同的工资条并存
+    if (o.merge !== false) {
+      const k = payslipKey(p);
+      const dup = state.payslips.find(x => x.id !== p.id && payslipKey(x) === k);
+      if (dup) {
+        p.id = dup.id;
+        p.createdAt = dup.createdAt || p.createdAt;
+      }
+    }
+
+    const i = state.payslips.findIndex(x => x.id === p.id);
+    if (i >= 0) state.payslips[i] = p; else state.payslips.push(p);
+    sortPayroll();
+    await persistRecord(p.id, { kind: 'payslip', payslip: p });
+    emit();
+    return p;
+  }
+
+  async function deletePayslip(id) {
+    await dropRecord(id);
+    state.payslips = state.payslips.filter(x => x.id !== id);
+    // 工资条删掉后，由它派生的五险一金记录没必要留着
+    const linked = state.contributions.filter(c => c.payslipId === id);
+    for (const c of linked) {
+      await dropRecord(c.id);
+      state.contributions = state.contributions.filter(x => x.id !== c.id);
+    }
+    emit();
+  }
+
+  async function saveContribution(contribution) {
+    const c = Object.assign({}, contribution);
+    if (!c.id) c.id = UI.uid();
+    if (!c.createdAt) c.createdAt = Date.now();
+    c.updatedAt = Date.now();
+    if (!c.source) c.source = 'manual';
+    if (!Array.isArray(c.rows)) c.rows = [];
+    if (!Array.isArray(c.social)) c.social = [];
+
+    if (c.merge !== false) {
+      const k = contributionKey(c);
+      const dup = state.contributions.find(x => x.id !== c.id && contributionKey(x) === k);
+      if (dup) {
+        c.id = dup.id;
+        c.createdAt = dup.createdAt || c.createdAt;
+      }
+    }
+
+    const i = state.contributions.findIndex(x => x.id === c.id);
+    if (i >= 0) state.contributions[i] = c; else state.contributions.push(c);
+    sortPayroll();
+    await persistRecord(c.id, { kind: 'contribution', contribution: c });
+    emit();
+    return c;
+  }
+
+  async function deleteContribution(id) {
+    await dropRecord(id);
+    state.contributions = state.contributions.filter(x => x.id !== id);
+    emit();
+  }
+
+  function sortPayroll() {
+    state.payslips.sort((a, b) => String(b.month).localeCompare(String(a.month)));
+    state.contributions.sort((a, b) => String(b.month).localeCompare(String(a.month)));
+  }
+
+  /* ---------------- 工资条 / 五险一金 汇总 ---------------- */
+
+  function payrollSummary() {
+    const ps = state.payslips || [];
+    const cs = state.contributions || [];
+
+    const monthly = ps.slice().sort((a, b) => String(a.month).localeCompare(String(b.month))).map(p => {
+      const t = VLPayroll.totals(p);
+      const c = cs.find(x => x.month === p.month && x.payslipId === p.id)
+        || cs.find(x => x.month === p.month);
+      return {
+        month: p.month,
+        id: p.id,
+        gross: t.gross,
+        net: t.net,
+        tax: t.tax,
+        socialPersonal: t.socialPersonal,
+        socialCompany: t.socialCompany,
+        deductions: t.deductions,
+        company: p.company || '',
+        city: (c && c.city) || p.city || ''
+      };
+    });
+
+    const latest = monthly.length ? monthly[monthly.length - 1] : null;
+    const last12 = monthly.slice(-12);
+    const sum = (arr, k) => arr.reduce((a, x) => a + (Number(x[k]) || 0), 0);
+
+    let socialSeries = cs.slice().sort((a, b) => String(a.month).localeCompare(String(b.month)));
+    // 没有独立缴纳记录时，退回到工资条里的社保明细
+    if (!socialSeries.length && monthly.length) {
+      socialSeries = monthly.map(m => ({
+        month: m.month, personalTotal: m.socialPersonal, companyTotal: m.socialCompany
+      }));
+    }
+    const last12c = socialSeries.slice(-12);
+
+    return {
+      count: ps.length,
+      contributionCount: cs.length,
+      latest,
+      monthly,
+      last12,
+      months: last12.length,
+      avgGross: last12.length ? sum(last12, 'gross') / last12.length : 0,
+      avgNet: last12.length ? sum(last12, 'net') / last12.length : 0,
+      avgTax: last12.length ? sum(last12, 'tax') / last12.length : 0,
+      totalGross: sum(last12, 'gross'),
+      totalNet: sum(last12, 'net'),
+      totalTax: sum(last12, 'tax'),
+      totalSocialPersonal: sum(last12, 'socialPersonal'),
+      totalSocialCompany: sum(last12, 'socialCompany'),
+      totalPersonal: sum(last12, 'socialPersonal') + sum(last12, 'tax'),
+      takeHomeRate: last12.length && sum(last12, 'gross') > 0
+        ? sum(last12, 'net') / sum(last12, 'gross') : 0,
+      socialSeries,
+      socialAvgPersonal: last12c.length ? sum(last12c, 'personalTotal') / last12c.length : 0,
+      socialAvgCompany: last12c.length ? sum(last12c, 'companyTotal') / last12c.length : 0,
+      socialLast12: last12c
+    };
+  }
+
+  /** 取某个月的工资条（没有则返回 null） */
+  function payslipOf(month) {
+    return (state.payslips || []).find(p => p.month === month) || null;
   }
 
   /* ================= 行情 / 汇率 ================= */
@@ -711,6 +882,41 @@
     return out;
   }
 
+  /* ================= 工资条 → 流水 入账 ================= */
+
+  /**
+   * 把一张工资条记成一笔收入流水。
+   *   kind=income，category='工资薪金'，金额=实发工资，备注带公司/月份。
+   * 用 payslipId 记着来源，重复调用会先删旧的那笔，不会产生两条重复收入。
+   */
+  async function bookPayslipEntry(payslip) {
+    const p = payslip || {};
+    const t = VLPayroll.totals(p);
+    if (!(t.net > 0)) throw new Error('实发工资为 0，无法入账');
+
+    const old = (state.entries || []).find(e => e.payslipId && e.payslipId === p.id);
+    if (old) await deleteEntry(old.id);
+
+    const note = [p.company, VLPayroll.monthLabel(p.month), '工资条'].filter(Boolean).join(' · ');
+    const entry = {
+      kind: 'income',
+      amount: round2Store(t.net),
+      category: '工资薪金',
+      wallet: '银行卡',
+      note: note.slice(0, 60),
+      date: VLPayroll.lastDayOfMonth(p.month),
+      payslipId: p.id || ''
+    };
+    return saveEntry(entry);
+  }
+
+  function round2Store(v) { return Math.round((Number(v) || 0) * 100) / 100; }
+
+  /** 某张工资条是否已经生成过流水 */
+  function payslipBooked(id) {
+    return (state.entries || []).some(e => e.payslipId === id);
+  }
+
   /* ================= 初始化 ================= */
 
   async function boot() {
@@ -778,6 +984,8 @@
     saveBudget, deleteBudget,
     saveDebt, deleteDebt,
     saveStock, deleteStock, addTrade, removeTrade,
+    savePayslip, deletePayslip, saveContribution, deleteContribution,
+    payrollSummary, payslipOf, bookPayslipEntry, payslipBooked,
     saveSettings,
     refreshQuotes, refreshFx, rateToCNY,
     entriesInMonth, sumKind, monthStats, last12Months, groupedByCategory,

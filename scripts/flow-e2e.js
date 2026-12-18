@@ -57,10 +57,10 @@ const CSV_SAMPLE = [
   '2026-11-20,房租,4800.00,,房东'
 ].join('\n');
 
-const order = ['src/crypto.js','src/parse.js','src/csv.js','src/stocks.js','src/debt.js','src/ui.js','src/store.js',
+const order = ['src/crypto.js','src/parse.js','src/csv.js','src/stocks.js','src/debt.js','src/payslip.js','src/ui.js','src/store.js',
   'src/views/auth.js','src/views/shell.js','src/views/dashboard.js','src/views/entry.js','src/views/ledger.js',
   'src/views/reports.js','src/views/budget.js','src/views/debt.js','src/views/stocks.js','src/views/insurance.js',
-  'src/views/export.js','src/views/security.js','src/app.js'];
+  'src/views/payslip.js','src/views/export.js','src/views/security.js','src/app.js'];
 for (const rel of order) window.eval(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 
 const results = [];

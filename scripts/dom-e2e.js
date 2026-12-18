@@ -81,11 +81,11 @@ window.VaultAPI = {
 /* ---------- 手动注入脚本（jsdom 不自动加载 file:// 外部 script） ---------- */
 const order = [
   'src/crypto.js', 'src/parse.js', 'src/csv.js', 'src/stocks.js', 'src/debt.js',
-  'src/ui.js', 'src/store.js',
+  'src/payslip.js', 'src/ui.js', 'src/store.js',
   'src/views/auth.js', 'src/views/shell.js', 'src/views/dashboard.js',
   'src/views/entry.js', 'src/views/ledger.js', 'src/views/reports.js',
   'src/views/budget.js', 'src/views/debt.js', 'src/views/stocks.js',
-  'src/views/insurance.js', 'src/views/export.js', 'src/views/security.js',
+  'src/views/insurance.js', 'src/views/payslip.js', 'src/views/export.js', 'src/views/security.js',
   'src/app.js'
 ];
 
@@ -150,7 +150,7 @@ function ok(name, cond, detail) {
   const rounds = [
     ['dashboard', '总览'], ['entry', '记一笔'], ['ledger', '明细'],
     ['reports', '报表'], ['budget', '预算'], ['debt', '债务'],
-    ['stocks', '股票管理'], ['insurance', '五险一金'],
+    ['stocks', '股票管理'], ['payslip', '工资条'], ['insurance', '五险一金'],
     ['export', '导入导出'], ['security', '安全设置']
   ];
   for (const [route, label] of rounds) {
@@ -238,7 +238,101 @@ function ok(name, cond, detail) {
     cash: Math.round(ov.cash), invest: Math.round(ov.investCNY), net: Math.round(ov.netWorth)
   }));
 
+  /* ---------- 阶段 10：工资条 / 五险一金 / 债务调整 ---------- */
+  {
+    const ps = g.Store.state.payslips || [];
+    const cs = g.Store.state.contributions || [];
+    ok('测试工资条已写入', ps.length >= 3, 'payslips=' + ps.length);
+    ok('五险一金缴纳记录已写入', cs.length >= 3, 'contributions=' + cs.length);
+    ok('工资条关联职工缴纳记录', cs.every(c => !!c.payslipId));
+    const sum = g.Store.payrollSummary();
+    ok('工资汇总可计算', sum.count >= 3 && sum.avgGross > 0 && sum.totalNet > 0,
+      `count=${sum.count} avgGross=${Math.round(sum.avgGross)} totalNet=${Math.round(sum.totalNet)}`);
+    ok('工资汇总含五险一金序列', sum.socialSeries.length >= 3 &&
+      sum.socialAvgPersonal > 0 && sum.socialAvgCompany > 0,
+      `series=${sum.socialSeries.length}`);
+    ok('到手率在 0-1 之间', sum.takeHomeRate > 0 && sum.takeHomeRate < 1, sum.takeHomeRate.toFixed(3));
+  }
+
+  // 概览应展示「工资与五险一金」统计卡片
+  {
+    g.Store.state.route = 'dashboard';
+    g.Store.emit();
+    await new Promise(r => setTimeout(r, 260));
+    const txt = (document.querySelector('.content') || root).textContent;
+    ok('概览有「工资与五险一金」卡片', txt.includes('工资与五险一金'));
+    ok('概览展示最近实发', txt.includes('最近实发'));
+    ok('概览展示到手率', txt.includes('到手率'));
+    ok('概览展示个人月缴五险一金', txt.includes('个人月缴五险一金'));
+    ok('概览提供管理工资条入口', !!Array.from(document.querySelectorAll('button'))
+      .find(b => b.textContent.includes('管理工资条')));
+  }
+
+  // 工资条页：KPI / 明细 / 添加流水联动
+  {
+    g.Store.state.route = 'payslip';
+    g.Store.emit();
+    await new Promise(r => setTimeout(r, 260));
+    const content = document.querySelector('.content') || root;
+    const txt = content.textContent;
+    ok('工资条页有「录入工资条」入口', txt.includes('录入工资条'));
+    ok('工资条页有粘贴识别入口', txt.includes('识别粘贴内容'));
+    ok('工资条页列出测试工资条', txt.includes('测试科技有限公司'));
+    ok('工资条页有月份分组标签', txt.includes('月') && content.querySelectorAll('button').length > 3);
+
+    // 工资条入账 → 生成一条工资薪金收入流水
+    const before = g.Store.state.entries.length;
+    const p = g.Store.state.payslips[0];
+    await g.Store.bookPayslipEntry(p);
+    await new Promise(r => setTimeout(r, 150));
+    const added = g.Store.state.entries.find(e => e.payslipId === p.id);
+    ok('工资条可记入收入流水', g.Store.state.entries.length === before + 1 && !!added,
+      `entries ${before} → ${g.Store.state.entries.length}`);
+    ok('入账流水标记为工资薪金', !!added && added.category === '工资薪金' && added.kind === 'income' &&
+      Math.abs(added.amount - g.VLPayroll.totals(p).net) < 0.01, added && added.amount);
+    // 重复入账不应产生第二条流水
+    await g.Store.bookPayslipEntry(p);
+    await new Promise(r => setTimeout(r, 150));
+    ok('工资条重复入账只保留一条流水',
+      g.Store.state.entries.filter(e => e.payslipId === p.id).length === 1,
+      'count=' + g.Store.state.entries.filter(e => e.payslipId === p.id).length);
+  }
+
+  // 债务「调整计划」：在已还记录存在时重排，已还期数与本金不丢
+  {
+    g.Store.state.route = 'debt';
+    g.Store.emit();
+    await new Promise(r => setTimeout(r, 260));
+    const txt = (document.querySelector('.content') || root).textContent;
+    ok('债务页有「调整计划」按钮', !!document.querySelector('button[title="调整计划"]'),
+      'btn=' + !!document.querySelector('button[title="调整计划"]'));
+
+    const d = g.Store.state.debts.find(x => x.direction === 'liability');
+    const s0 = g.VLDebt.debtStats(d);
+    const res = g.VLDebt.rebalance(d, {
+      principal: s0.outstanding,
+      annualRate: 3.5, terms: 12, method: 'equalInstallment'
+    });
+    await g.Store.saveDebt(res.debt);
+    await new Promise(r => setTimeout(r, 200));
+    const saved = g.Store.state.debts.find(x => x.id === d.id);
+    const s1 = g.VLDebt.debtStats(saved);
+    ok('调整计划保留已还期数', s1.paidPeriods === s0.paidPeriods,
+      `${s0.paidPeriods} → ${s1.paidPeriods}`);
+    ok('调整计划后已还本金不丢', Math.abs(s1.paidPrincipal - s0.paidPrincipal) < 0.01,
+      `${s0.paidPrincipal.toFixed(2)} → ${s1.paidPrincipal.toFixed(2)}`);
+    ok('调整计划记录已保存', (saved.adjustments || []).length === 1);
+    ok('调整后期数接续正确', s1.periodOffset === s0.paidPeriods && s1.planTerms === 12,
+      `offset=${s1.periodOffset} planTerms=${s1.planTerms}`);
+    ok('调整后剩余本金等于新计划本金', Math.abs(s1.outstanding - s0.outstanding) < 0.01);
+    ok('调整后利率生效', saved.annualRate === 3.5, String(saved.annualRate));
+    // 调整后页面仍可渲染，并显示「已调整 1 次」
+    const txt2 = (document.querySelector('.content') || root).textContent;
+    ok('债务卡片显示调整次数', txt2.includes('已调整 1 次'), txt2.slice(0, 80));
+  }
+
   // 重新锁定 + 登录
+  const allEntries = g.Store.state.entries.length;
   g.Store.lock();
   await new Promise(r => setTimeout(r, 200));
   ok('锁定后回到登录页', !!document.querySelector('.auth-card'));
@@ -281,8 +375,8 @@ function ok(name, cond, detail) {
   try { await g.Store.login(acct, pwd); } catch (e) { loginErr = e.message; }
   ok('解锁登录成功', !loginErr, loginErr || '');
   await new Promise(r => setTimeout(r, 400));
-  ok('解锁后数据完整恢复', g.Store.state.entries.length === e0 + 1,
-    `entries=${g.Store.state.entries.length} 期望=${e0 + 1}`);
+  ok('解锁后数据完整恢复', g.Store.state.entries.length === allEntries,
+    `entries=${g.Store.state.entries.length} 期望=${allEntries}`);
 
   // 错误密码必须失败
   g.Store.lock();

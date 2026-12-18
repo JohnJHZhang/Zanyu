@@ -37,7 +37,8 @@
       title: '资产与合规',
       items: [
         { route: 'debt', label: '债务与还款', icon: '▭' },
-        { route: 'insurance', label: '五险一金', icon: '⌂' }
+        { route: 'payslip', label: '工资条与五险一金', icon: '✦' },
+        { route: 'insurance', label: '五险一金测算', icon: '⌂' }
       ]
     },
     {
@@ -57,7 +58,8 @@
     budget: ['预算与提醒', '预算执行与预警'],
     stocks: ['股票管理', '持仓、盈亏与行情'],
     debt: ['债务与还款', '待偿还 / 待收回'],
-    insurance: ['五险一金', '缴费与个税测算'],
+    payslip: ['工资条与五险一金', '收入与缴费记录'],
+    insurance: ['五险一金测算', '缴费与个税测算'],
     export: ['数据导入导出', 'CSV 导入与多格式导出'],
     security: ['安全中心', '加密状态与账户管理']
   };

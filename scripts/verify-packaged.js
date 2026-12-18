@@ -83,7 +83,7 @@ ok('脚本文件全部存在', missing.length === 0, missing.length ? '缺失: '
   document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true }));
   await sleep(320);
 
-  ok('全局导出齐全', ['VLCrypto','VLParse','VLCsv','VLStocks','VLDebt','UI','Store'].every(k => window[k]));
+  ok('全局导出齐全', ['VLCrypto','VLParse','VLCsv','VLStocks','VLDebt','VLPayroll','UI','Store'].every(k => window[k]));
   ok('登录页渲染', !!document.querySelector('.auth-card'));
 
   await window.Store.createAccount('打包验证', 'demo123456');
@@ -95,7 +95,7 @@ ok('脚本文件全部存在', missing.length === 0, missing.length ? '缺失: '
   ok('作者信息完整', document.body.textContent.includes('JohnJHZhang'));
   ok('版本号正确', PKG_VERSION !== '0.0.0' && document.body.textContent.includes(PKG_VERSION), '期望 ' + PKG_VERSION);
 
-  const routes = ['dashboard','entry','ledger','reports','budget','debt','stocks','insurance','export','security'];
+  const routes = ['dashboard','entry','ledger','reports','budget','debt','payslip','stocks','insurance','export','security'];
   let rendered = 0;
   for (const r of routes) {
     window.Store.state.route = r;
@@ -104,11 +104,38 @@ ok('脚本文件全部存在', missing.length === 0, missing.length ? '缺失: '
     const c = document.querySelector('.content');
     if (c && c.textContent.trim().length > 30) rendered++;
   }
-  ok('全部 10 个页面可渲染', rendered === 10, `${rendered}/10`);
+  ok(`全部 ${routes.length} 个页面可渲染`, rendered === routes.length, `${rendered}/${routes.length}`);
 
   ok('测试流水可写入', window.Store.state.entries.length > 50, 'entries=' + window.Store.state.entries.length);
   ok('测试持仓可写入', window.Store.state.stocks.length === 3, 'stocks=' + window.Store.state.stocks.length);
   ok('测试债务可写入', window.Store.state.debts.length === 3, 'debts=' + window.Store.state.debts.length);
+  ok('测试工资条可写入', window.Store.state.payslips.length === 3, 'payslips=' + window.Store.state.payslips.length);
+  ok('测试五险一金可写入', window.Store.state.contributions.length === 3, 'contributions=' + window.Store.state.contributions.length);
+
+  const ps = window.Store.payrollSummary();
+  ok('工资汇总可计算', ps.count === 3 && ps.totalGross > 0 && ps.socialSeries.length === 3,
+    `count=${ps.count} gross=${Math.round(ps.totalGross)}`);
+
+  // 打包版也要能跑「工资条入账 + 债务调整」这两个新功能
+  await window.Store.bookPayslipEntry(window.Store.state.payslips[0]);
+  ok('工资条可记入收入流水',
+    window.Store.state.entries.some(e => e.payslipId === window.Store.state.payslips[0].id));
+  {
+    const d0 = window.Store.state.debts.find(x => x.direction === 'liability');
+    const st0 = window.VLDebt.debtStats(d0);
+    const rb = window.VLDebt.rebalance(d0, { principal: st0.outstanding, terms: 18, annualRate: 3.8 });
+    await window.Store.saveDebt(rb.debt);
+    const st1 = window.VLDebt.debtStats(window.Store.state.debts.find(x => x.id === d0.id));
+    ok('债务可重新调整计划', st1.paidPeriods === st0.paidPeriods &&
+      Math.abs(st1.paidPrincipal - st0.paidPrincipal) < 0.01 && st1.planTerms === 18,
+      `已还 ${st1.paidPeriods} 期 · 新计划 ${st1.planTerms} 期`);
+  }
+
+  // 概览渲染「工资与五险一金」卡片
+  window.Store.state.route = 'dashboard';
+  window.Store.emit();
+  await sleep(220);
+  ok('概览有工资卡片', (document.querySelector('.content') || document.body).textContent.includes('工资与五险一金'));
 
   const ov = window.Store.assetOverview();
   ok('净资产可计算', isFinite(ov.netWorth), 'net=' + Math.round(ov.netWorth));

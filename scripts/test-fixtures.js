@@ -140,10 +140,69 @@ async function seedTestData(g, opt = {}) {
     payments: [], plan: { terms: 12, method: 'interestFirst', totalRepayment: 0 }
   });
 
+  /* ---------- 工资条 / 五险一金 ---------- */
+  // 造最近 3 个月的工资条（含五险一金个人/单位明细），供概览「工资与五险一金」卡片、
+  // 工资条页 KPI / 明细 / 入账 / 派生缴纳记录等断言使用。
+  const socialTemplate = [
+    ['养老保险', 0.08, 0.16],
+    ['医疗保险', 0.02, 0.098],
+    ['失业保险', 0.005, 0.005],
+    ['工伤保险', 0, 0.0035],
+    ['生育保险', 0, 0.008],
+    ['住房公积金', 0.12, 0.12]
+  ];
+  const monthlyGross = [24800, 26300, 27900];
+
+  for (let back = 2; back >= 0; back--) {
+    const base = new Date(now.getFullYear(), now.getMonth() - back, 1);
+    const ym = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}`;
+    const gross = monthlyGross[2 - back];
+    const socialBase = Math.min(30000, Math.max(6000, Math.round(gross * 0.92)));
+    const social = socialTemplate.map(([name, pr, cr]) => ({
+      name,
+      personal: Math.round(socialBase * pr * 100) / 100,
+      company: Math.round(socialBase * cr * 100) / 100
+    }));
+    const socialPersonal = Math.round(social.reduce((a, r) => a + r.personal, 0) * 100) / 100;
+    const socialCompany = Math.round(social.reduce((a, r) => a + r.company, 0) * 100) / 100;
+    const tax = Math.round(Math.max(0, (gross - 5000 - socialPersonal) * 0.1) * 100) / 100;
+
+    const saved = await Store.savePayslip({
+      month: ym,
+      company: '测试科技有限公司',
+      employee: '测试员工',
+      city: '上海',
+      base: socialBase,
+      items: [
+        { name: '基本工资', category: 'earn', amount: Math.round(gross * 0.7 * 100) / 100 },
+        { name: '绩效奖金', category: 'earn', amount: Math.round(gross * 0.3 * 100) / 100 }
+      ],
+      social,
+      tax,
+      gross,
+      net: Math.round((gross - socialPersonal - tax) * 100) / 100,
+      source: 'manual'
+    });
+
+    await Store.saveContribution({
+      month: ym,
+      city: '上海',
+      base: socialBase,
+      rows: social,
+      personalTotal: socialPersonal,
+      companyTotal: socialCompany,
+      source: 'payslip',
+      payslipId: saved.id,
+      note: '来自工资条'
+    });
+  }
+
   return {
     entries: Store.state.entries.length,
     stocks: Store.state.stocks.length,
-    debts: Store.state.debts.length
+    debts: Store.state.debts.length,
+    payslips: Store.state.payslips.length,
+    contributions: Store.state.contributions.length
   };
 }
 

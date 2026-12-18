@@ -113,14 +113,21 @@
     return Math.round(rate * 10000) / 10000;
   }
 
-  /** 逐期还款计划 */
-  function schedule(principal, annualRate, terms, method, startDate) {
+  /**
+   * 逐期还款计划
+   *
+   * @param {number} offset  期号偏移。重新调整还款计划后，新计划的第 1 期
+   *                         接着已还的期数继续编号（已还 12 期 → 新计划从第 13 期开始），
+   *                         这样已还记录（按 period 关联）不会被新计划的期号覆盖。
+   */
+  function schedule(principal, annualRate, terms, method, startDate, offset) {
     const p = Math.max(0, Number(principal) || 0);
     const r = monthlyRate(annualRate);
     const n = Math.max(1, Math.min(Math.round(Number(terms) || 1), MAX_TERMS));
     if (!(p > 0)) return [];
 
     const out = [];
+    const off = Math.max(0, Math.round(Number(offset) || 0));
     let remaining = p;
     const start = new Date(startDate || new Date());
 
@@ -147,7 +154,7 @@
 
       remaining = Math.max(0, remaining - pp);
       out.push({
-        period: k,
+        period: k + off,
         dueDate: dateStr(due),
         payment: round2(Math.max(0, pay)),
         principalPart: round2(Math.max(0, pp)),
@@ -188,42 +195,179 @@
     const method = plan.method || 'equalInstallment';
     const principal = Number(debt.principal) || 0;
     const annualRate = Number(debt.annualRate) || 0;
+    const offset = Math.max(0, Math.round(Number(plan.periodOffset) || 0));
+    const payments = debt.payments || [];
+    const paidSet = new Set(payments.filter(p => p.period != null).map(p => p.period));
 
     const recorded = Number(plan.totalRepayment) || 0;
     const totalRepay = recorded > principal + 0.005
       ? recorded
       : totalPayment(principal, annualRate, terms, method);
 
-    const sched = schedule(principal, annualRate, terms, method, debt.startDate);
-    const payments = debt.payments || [];
-    const paidSet = new Set(payments.filter(p => p.period != null).map(p => p.period));
-    const paidSum = payments.reduce((a, p) => a + (Number(p.amount) || 0), 0);
+    const sched = schedule(principal, annualRate, terms, method, debt.startDate, offset);
+    const paidSumAll = payments.reduce((a, p) => a + (Number(p.amount) || 0), 0);
+
+    // 已还期数分两段：历次调整之前已经还掉的（offset 段）+ 当前计划内已还的。
+    // terms 表示「本次计划还需要还几期」，所以对外的总期数 = offset + terms。
+    const schedPaid = sched.filter(s => paidSet.has(s.period));
+    const paidInPlan = schedPaid.length;
+    const paidPeriods = offset + paidInPlan;
+    const totalTerms = offset + terms;
+    const remainPeriods = Math.max(0, sched.length - paidInPlan);
+
+    // 上一次调整时「已还历史」的快照：调整后本金已经扣掉了这部分，
+    // 命中历史期的还款记录不在当前期表里，得从这里接上累计值。
+    const adjList = debt.adjustments || [];
+    const lastAdj = adjList.length ? adjList[adjList.length - 1] : null;
+    const priorSnap = (lastAdj && lastAdj.paidBefore) || null;
+    const priorPrincipal = priorSnap ? Number(priorSnap.principal) || 0 : 0;
+    const priorAmount = priorSnap ? Number(priorSnap.amount) || 0 : 0;
+
+    // 自由还款（不绑定期号）直接冲抵本金，不计入已还期数。
+    // 调整计划之前发生的自由还款已折进新的「本金 = 剩余本金」里，不能再冲一次。
+    const adjAt = Number(plan.adjustedAt) || 0;
+    const freeSum = payments
+      .filter(p => p.period == null && (!adjAt || !p.createdAt || p.createdAt >= adjAt))
+      .reduce((a, p) => a + (Number(p.amount) || 0), 0);
 
     const isInstallment = !!debt.plan;
-    let paidPrincipal;
-    if (isInstallment) {
-      paidPrincipal = sched
-        .filter(s => paidSet.has(s.period))
-        .reduce((a, s) => a + s.principalPart, 0);
-    } else {
-      paidPrincipal = paidSum;
-    }
+    const planPaidPrincipal = schedPaid.reduce((a, s) => a + s.principalPart, 0) + freeSum;
+    const paidPrincipal = isInstallment ? priorPrincipal + planPaidPrincipal : paidSumAll;
 
-    const outstanding = Math.max(0, principal - paidPrincipal);
-    const paidPeriods = paidSet.size;
-    const remainPeriods = Math.max(0, terms - paidPeriods);
+    // outstanding 只针对「当前计划的本金」：历史已还部分已不在 principal 里
+    const outstanding = Math.max(0, principal - planPaidPrincipal);
+    // 本次计划内的实际回款（按期还 + 自由还款），用于「剩余待还」；历史期不再重复计入
+    const planPaidSum = schedPaid.reduce((a, s) => a + s.payment, 0) + freeSum;
+    const remainingAmount = isInstallment
+      ? Math.max(0, totalRepay - planPaidSum)
+      : Math.max(0, totalRepay - paidSumAll);
+    const paidSum = isInstallment ? priorAmount + planPaidSum : paidSumAll;
+    // 原始本金口径下的进度：已还本金 / (已还本金 + 当前剩余)
+    const principalBase = paidPrincipal + outstanding;
 
     return {
-      terms, method, principal, annualRate, totalRepay,
+      terms: totalTerms, planTerms: terms,
+      method, principal, annualRate, totalRepay,
+      periodOffset: offset,
+      paidInPlan, paidPrior: offset,
       totalInterest: Math.max(0, totalRepay - principal),
       schedule: sched,
       paidSum, paidPrincipal, outstanding,
       paidPeriods, remainPeriods,
       paidPeriodSet: paidSet,
-      progress: principal > 0 ? Math.min(1, paidPrincipal / principal) : 0,
-      remainingAmount: Math.max(0, totalRepay - paidSum),
+      progress: principalBase > 0 ? Math.min(1, paidPrincipal / principalBase) : 0,
+      remainingAmount,
       nextPeriod: sched.find(s => !paidSet.has(s.period)) || null,
       settled: remainPeriods === 0 || outstanding <= 0.005
+    };
+  }
+
+  /**
+   * 读取一笔债务「下一次需要还款的期」—— 调整计划时的默认起点。
+   * 已还期号可能不连续（跳期），所以不能拿 paidPeriods + 1 当下一期。
+   */
+  function nextPeriodOf(debt) {
+    const s = debtStats(debt);
+    return s.nextPeriod ? s.nextPeriod.period : (s.periodOffset + s.planTerms + 1);
+  }
+
+  /**
+   * 重新调整还款计划：
+   *   保留已还的期数与对应记录，把「尚未还的期间」按新的金额 / 期数 / 利率 / 方式重排。
+   *
+   * @param {object} debt    原债务（不会被修改）
+   * @param {object} adj     新参数 { principal?, annualRate?, terms, method, totalRepayment?, startDate? }
+   *                        principal 指「重新调整时的本金」；不传则视为不变
+   * @returns {object}       新债务对象（带 adjustments 变更记录、payments 推入一条 adjust 记录）
+   *
+   * 设计要点：
+   *   - 期号接着已还期数往后编（plan.periodOffset = 已还期数），
+   *     所以旧的已还记录不会与新计划的期号打架，完成进度仍连续。
+   *   - 新的 startDate 就是「已还的最后一期到期日」，新计划第 offset+1 期 = 下一期。
+   *   - 每次调整都会在 adjustments 里留一条记录，卡片上可以回看改过什么。
+   */
+  function rebalance(debt, adj) {
+    const a = adj || {};
+    const oldStats = debtStats(debt);
+    const old = oldStats;
+    const paidPeriods = old.paidPeriods;
+
+    const newPrincipal = a.principal !== undefined && a.principal !== '' && isFinite(Number(a.principal))
+      ? Math.max(0, Number(a.principal))
+      : old.principal;
+    const newRate = a.annualRate !== undefined && a.annualRate !== '' && isFinite(Number(a.annualRate))
+      ? Math.max(0, Number(a.annualRate))
+      : old.annualRate;
+    const newTerms = a.terms !== undefined && isFinite(Number(a.terms))
+      ? Math.max(1, Math.min(MAX_TERMS, Math.round(Number(a.terms))))
+      : old.planTerms;
+    const newMethod = a.method || old.method;
+    const newTotal = a.totalRepayment !== undefined && isFinite(Number(a.totalRepayment))
+      ? Math.max(0, Number(a.totalRepayment))
+      : 0;
+
+    // 新计划的「起始日」= 已还的最后一期到期日；没有已还记录则沿用原起始日
+    let newStart = a.startDate || debt.startDate;
+    if (!a.startDate) {
+      const lastPaid = old.schedule.filter(s => old.paidPeriodSet.has(s.period)).pop();
+      if (lastPaid) newStart = lastPaid.dueDate;
+    }
+    if (!newStart) newStart = dateStr(new Date());
+
+    const now = Date.now();
+    const adjRecord = {
+      id: (global.UI && global.UI.uid) ? global.UI.uid() : 'adj-' + now + '-' + Math.random().toString(36).slice(2, 8),
+      at: now,
+      from: {
+        principal: old.principal, annualRate: old.annualRate,
+        terms: old.planTerms, method: old.method, paidPeriods
+      },
+      to: {
+        principal: newPrincipal, annualRate: newRate,
+        terms: newTerms, method: newMethod
+      },
+      // 已还部分在旧参数下的快照，用于回看「截至调整时已经还了多少」
+      paidBefore: {
+        periods: old.paidPeriods,
+        principal: round2(old.paidPrincipal),
+        interest: round2(old.schedule
+          .filter(s => old.paidPeriodSet.has(s.period))
+          .reduce((x, s) => x + s.interestPart, 0)),
+        amount: round2(old.paidSum)
+      }
+    };
+
+    const next = Object.assign({}, debt, {
+      principal: newPrincipal,
+      annualRate: newRate,
+      startDate: newStart,
+      plan: {
+        terms: newTerms,
+        method: newMethod,
+        totalRepayment: newTotal,
+        periodOffset: paidPeriods,
+        adjustedAt: now
+      },
+      adjustments: (debt.adjustments || []).concat([adjRecord])
+    });
+
+    const q = quote(newPrincipal, newRate, newTerms, newMethod);
+    return {
+      debt: next,
+      record: adjRecord,
+      quote: q,
+      before: {
+        terms: old.planTerms, method: old.method, annualRate: old.annualRate,
+        principal: old.principal, remaining: old.remainingAmount,
+        nextPayment: old.nextPeriod ? old.nextPeriod.payment : 0
+      },
+      after: {
+        terms: newTerms, method: newMethod, annualRate: newRate,
+        principal: newPrincipal,
+        nextPayment: q.firstPayment,
+        totalInterest: q.totalInterest,
+        totalRepay: q.totalPayment
+      }
     };
   }
 
@@ -231,6 +375,6 @@
     PRESET_TERMS, METHODS, MAX_TERMS,
     monthlyRate, annuityPayment, equalPrincipalPayment,
     quote, totalPayment, impliedAnnualRate, schedule, rateRemark,
-    debtStats, dateStr
+    debtStats, nextPeriodOf, rebalance, dateStr
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

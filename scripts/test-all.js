@@ -7,6 +7,8 @@ const suites = [
   ['引擎：CSV 解析', 't-csv.js'],
   ['引擎：股票盈亏', 't-stocks.js'],
   ['引擎：债务计算', 't-debt.js'],
+  ['引擎：债务重新调整', 't-debt-adjust.js'],
+  ['引擎：工资条识别', 't-payslip.js'],
   ['账户：隔离与切换', 't-accounts.js'],
   ['维护：缓存与账本', 't-maintenance.js'],
   ['维护：启动接线', 't-boot.js'],
